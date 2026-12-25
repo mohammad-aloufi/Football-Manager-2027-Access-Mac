@@ -1,134 +1,146 @@
-# FM27 Access for Mac
+# FM27 Access
 
-Play Football Manager 2027 on your Mac with VoiceOver. FM27 Access is a free,
-open-source mod for blind and low-vision players. It shows the game's menus,
-reports and controls in its own window, as headings, tables, links and forms
-that VoiceOver can read.
+Play Football Manager 2027 with a keyboard and screen reader. **FM27 Access**
+is a free, open-source Windows mod for blind and low-vision players. Its
+Companion window presents the game's menus, reports and controls as accessible
+headings, tables, links and forms.
 
-[Leo Guima](https://github.com/leoguimaoficial) is the original developer of
-FM27 Access and makes it for Windows. We added Mac support. When the Windows mod
-gets an update, we plan to bring it to the Mac too. We also plan to fix a few
-bugs that only happen on a Mac.
+## Contents
 
-Do you play on Windows? Get the
-[original mod](https://github.com/leoguimaoficial/Football-Manager-2027-Access).
-The other guides in this repository are for Windows too.
+- [Download](#download)
+- [Requirements and compatibility](#requirements-and-compatibility)
+- [Installation](#installation)
+- [Playing with the Companion](#playing-with-the-companion)
+- [Release notes](#release-notes)
+- [Help and support](#help-and-support)
+- [Contributing](#contributing)
+- [Credits and license](#credits-and-license)
 
 ## Download
 
-There is no Mac download yet, because we are still testing. The first one will
-be on the
-[Releases page](https://github.com/mohammad-aloufi/Football-Manager-2027-Access-Mac/releases),
-and this page will then tell you how to install it.
+**Current stable release · FM27 Access 0.9.0**
 
-## What you need
+**[Download the Windows installer](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/latest/download/FM27Access-Installer.exe)**
 
-- A Mac with Apple silicon. Intel Macs are not supported.
-- macOS 27.
-- Football Manager 2027 from Steam.
-- VoiceOver, which is part of macOS.
+The Windows installer downloads the mod and handles installation, updates,
+repair and removal. The installer and standalone HTML user guide are available
+in 20 languages. [Download the user guide](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/latest/download/FM27Access-UserGuide.html) · [Browse all 0.9.0 release files](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/tag/v0.9.0)
 
-You do not need Rosetta. So far we have tested the mod with macOS 27.3 and
-Football Manager 27.2.1.
+### Offline package
 
-## How to play
+Download both files for the same version and keep them in one folder.
+[FM27 Access 0.9.0 ZIP](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/download/v0.9.0/FM27Access-v0.9.0.zip) · [Matching 0.9.0 manifest](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/download/v0.9.0/FM27Access-Manifest.json)
 
-The mod opens in its own window, and that is where you play. The game runs
-behind it. Move around with VoiceOver as you would on a web page, by headings,
-tables, links and form controls.
+## Requirements and compatibility
 
-## Commands
+- Windows 10 or 11, 64-bit.
+- The full Windows PC edition of Football Manager 2027.
+- A screen reader such as NVDA and the Microsoft Edge WebView2 Runtime.
 
-If you know the Windows commands, press Option where Windows uses Alt. Most of
-them work with Command as well, as listed here.
+The mod package includes BepInEx and the required .NET runtime.
 
-In a text field, Option types special letters such as ç, as usual on a Mac. Use
-the commands with Command there. For the menu, the calendar or the holiday
-window, leave the field first.
+| Game store | Compatibility with FM27 Access 0.9.0 |
+| --- | --- |
+| Steam | Primary supported store. This release targets Football Manager 27.2.1, build 27314995. |
+| Xbox PC / Microsoft Store | The installer detects the game. A fresh launch check for this release is pending. |
+| Epic Games Store | The installer detects the game. A fresh launch check for this release is pending. |
 
-### Anytime
+See the verified store and gameplay scenarios in the [testing record](docs/TESTING.md)
+and the outstanding cases in [known issues](docs/KNOWN_ISSUES.md).
 
-- **Command+1:** Messages
-- **Command+2:** First Team
-- **Command+3:** Tactics
-- **Command+4:** Player Database
-- **Command+5:** Staff
-- **Command+6:** Fixture Schedule
-- **Option+M:** the menu. Type part of a name to find a screen.
-- **Option+C:** the calendar
-- **Option+H:** the holiday window
-- **Command+Return:** Continue
-- **Command+backslash:** hear what Continue does next, with the date and time.
-  1Password uses this one too. If it opens, press Option+backslash.
-- **Command+S:** save
-- **Command+P:** the FM menu
-- **Command+I:** more about the item you are on
-- **Control+Return:** actions for the item you are on
-- **Command+left bracket:** back
-- **Command+right bracket:** forward
-- **Option+Right arrow:** in Messages, go to the text of the message
-- **Option+Left arrow:** in Messages, go back to the list
-- **Control with 1 to 9, 0, minus or equals:** your bookmarks
-- **Escape:** close a card, dialog or menu
+## Installation
 
-### During a match
+### First-time setup
 
-For the score and Command+1 to 4, press twice quickly to hear more.
+1. Close Football Manager and the Companion if either is open.
+2. Run `FM27Access-Installer.exe` and choose your language and game installation.
+   If the installer needs a location, use **Browse** and select the folder
+   containing `fm.exe`.
+3. Select **FM27 Access 0.9.0** and choose **Install**.
+4. When installation finishes, launch Football Manager as usual. The Companion
+   opens automatically. Allow a few minutes on the first launch while the mod
+   prepares the game integration.
 
-- **Option+backtick:** the score
-- **Command+1:** your best-rated players
-- **Command+2:** the players in the best condition
-- **Command+3:** body language
-- **Command+4:** attendance and weather
-- **Command+5:** who has the ball and where it is
-- **Command+7:** how far the ball is from the goal being attacked
-- **Command+P:** pause or resume
-- **Option+M:** match settings
+### Update an existing installation
 
-### Lists
+Close the game and Companion. Open installer **1.0.4**, choose **Check for
+updates**, select the new mod version and choose **Update**. Updates preserve
+saved careers, bookmarks and settings.
 
-- **Space, or VoiceOver's Control+Option+Space:** open the list
-- **Up and Down arrows:** move through it
-- **Return:** choose
-- **Escape:** close it without changing anything
-- **Right and Left arrows:** open a submenu, or go back out of it
+### Install from a ZIP
 
-### The mod's window
+With the game and Companion closed, open the Windows installer, choose
+**Install ZIP** and select the manifest you downloaded alongside the package.
+For store-specific paths, repair and removal, see the
+[installation guide](INSTALL.md).
 
-- **Command+W:** close it. The game keeps running. Start the app again to get the
-  window back.
-- **Command+R:** reload the page
-- **Command+plus or minus:** bigger or smaller text
-- **Command+0:** normal text size
+## Playing with the Companion
 
-## Known problems on a Mac
+Once the Companion opens, move focus to its window. Use your screen reader's
+usual web navigation to move through headings, tables and form controls.
+Press **Tab** to reach controls, **Enter** to activate them and **Escape** to
+close an open dialog or menu.
 
-- Playing online has not been tested on a Mac yet.
-- All match sounds play in our tests of the mod's window. We have not checked
-  them in a real match on a Mac yet.
+### Start with these shortcuts
 
-## Report a problem
+| Shortcut | Action |
+| --- | --- |
+| `Alt+M` | Open the searchable navigation menu outside a match. |
+| `Alt+\` | Hear the current Continue action and the in-game date and time. |
+| `Alt+Enter` | Activate the current Continue action. |
+| `Alt+S` | Save your career. |
 
-Did something go wrong on a Mac?
-[Tell us here](https://github.com/mohammad-aloufi/Football-Manager-2027-Access-Mac/issues/new/choose).
-The form asks what happened and which versions you have. Everyone can read your
-report, so leave out game saves and personal information.
+### Manage a career
 
-Please do not send Mac problems to Leo Guima. We look after the Mac version.
+- **Career setup and Inbox** — Create your manager, choose a club, read messages
+  and respond to decisions as the calendar advances.
+- **Squad, recruitment and training** — Compare players, work through transfers
+  and contracts, and plan training.
+- **Tactics and live matches** — Set the lineup and instructions, follow match
+  commentary, pause play and make substitutions.
+- **Competition and match reports** — Read fixtures, standings, player
+  statistics and post-match analysis.
+
+The project maintainer played through a full career using FM27 Access with a
+screen reader. The user guide covers career setup, match controls and the
+full shortcut reference. [Download the user guide](https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/latest/download/FM27Access-UserGuide.html)
+
+## Release notes
+
+Version 0.9.0 fixes dropdown choices that could revert after pressing Enter
+and quickly moving focus or confirming. Custom Setup reads the approximate
+player count and player-retention options. Press conferences announce the
+current question and total.
+[Read the full changelog](CHANGELOG.md)
+
+## Help and support
+
+If the Companion does not appear on first launch, give the game a few minutes.
+Check that WebView2 is installed, then try **Repair** in the installer if the
+problem persists. [Installation troubleshooting](INSTALL.md)
+
+Use the GitHub forms to report a bug or accessibility problem, suggest an
+improvement, or ask for help. Start with what you were trying to do and what
+happened. Keep game saves and personal information out of public reports.
+[Open an issue on GitHub](https://github.com/leoguimaoficial/Football-Manager-2027-Access/issues/new/choose)
+
+## Contributing
+
+Accessibility feedback, screen-reader testing, documentation and code
+contributions are welcome.
+
+- [Contribution guide](CONTRIBUTING.md) explains how to report problems and
+  prepare changes.
+- [Build instructions](BUILDING.md) explain the Windows development setup and
+  local game dependencies.
+- [Developer documentation](docs/README.md) covers the Companion, native
+  integration and release verification.
 
 ## Credits and license
 
-- [FM27 Access for Windows](https://github.com/leoguimaoficial/Football-Manager-2027-Access)
-  is made by **Leo Guima**.
-- It builds on
-  [Football Manager 2026 Access](https://github.com/DnDeezNuts/Football-Manager-2026-Access),
-  created by **DnDeezNuts**, and adapts its accessibility work with the original
-  author's permission.
-- The way the mod loads on a Mac builds on
-  [fm-cli](https://github.com/farukkavlak/fm-cli) by **farukkavlak** and
-  [fm26-player-export-macos](https://github.com/DadMych/fm26-player-export-macos)
-  by **DadMych**.
-- All credits and dependency notices are in [CREDITS.md](CREDITS.md).
+FM27 Access builds on **Football Manager 2026 Access**, created by
+**DnDeezNuts**, and adapts its accessibility work with the original author's
+permission. [Original project](https://github.com/DnDeezNuts/Football-Manager-2026-Access) · [Credits and dependency notices](CREDITS.md)
 
 FM27 Access is an unofficial community project independent of Sports Interactive
 and SEGA. Football Manager and related trademarks belong to their respective
