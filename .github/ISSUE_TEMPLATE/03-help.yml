@@ -1,5 +1,5 @@
 name: Help or question
-description: Ask about installation, compatibility, keyboard commands or how to use the Companion.
+description: Ask about installation, compatibility, commands or how to use the mod's window on a Mac.
 labels: [question]
 body:
   - type: textarea
@@ -19,5 +19,4 @@ body:
     attributes:
       label: Your setup
       description: >
-        If relevant, include your game platform or store, full game or demo, game and mod versions,
-        Windows version and screen reader. This issue will be public. Keep personal information and saves out.
+        If relevant, include your macOS version, full game or demo, and the versions of the game and the mod. This issue will be public. Keep personal information and saves out.

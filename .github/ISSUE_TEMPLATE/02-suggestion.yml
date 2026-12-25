@@ -1,5 +1,5 @@
 name: Feature or accessibility suggestion
-description: Suggest a new feature or a change that would make FM27 Access easier to use.
+description: Suggest a new feature or a change that would make FM27 Access easier to use on a Mac.
 labels: [enhancement]
 body:
   - type: textarea
@@ -23,5 +23,4 @@ body:
     attributes:
       label: Additional context
       description: >
-        If relevant, include your game platform or store, edition, FM27 Access version, screen reader,
-        game language and any workaround you use. This issue will be public. Keep personal information and saves out.
+        If relevant, include your macOS version, FM27 Access version, game language and any workaround you use. This issue will be public. Keep personal information and saves out.

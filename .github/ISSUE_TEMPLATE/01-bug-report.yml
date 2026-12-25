@@ -1,5 +1,5 @@
-name: Bug or accessibility problem
-description: Report something that fails or blocks you while installing or playing with FM27 Access.
+name: Problem on a Mac
+description: Report something that fails or blocks you while installing or playing with FM27 Access on a Mac.
 labels: [bug]
 body:
   - type: textarea
@@ -20,37 +20,32 @@ body:
         If it happens only sometimes or happened once, describe what led up to it.
     validations:
       required: true
-  - type: dropdown
-    id: platform
+  - type: input
+    id: macos-version
     attributes:
-      label: Game platform or store
-      description: Choose the platform where you encountered the problem.
-      options:
-        - Steam (Windows)
-        - Xbox app or Microsoft Store (Windows PC)
-        - Epic Games Store (Windows)
-        - Other
-        - Not sure or game not installed
+      label: macOS version
+      description: You find it in the Apple menu under About This Mac.
+      placeholder: "Example: 27.3"
     validations:
       required: true
   - type: dropdown
-    id: edition
+    id: game
     attributes:
-      label: Game edition
-      description: FM27 Access targets the full Windows PC game. Demo reports help us understand compatibility gaps.
+      label: Which game do you have?
+      description: FM27 Access for Mac is made for the full game from Steam.
       options:
-        - Full Football Manager 2027 for Windows PC
-        - Football Manager 2027 Demo
-        - Other edition
-        - Not sure or game not installed
+        - Full game from Steam
+        - Demo from Steam
+        - From another store
+        - Not sure or not installed
     validations:
       required: true
   - type: input
     id: game-version
     attributes:
-      label: Football Manager version and build
-      description: Include the game version and store build if you know them. Enter Unknown if you cannot check.
-      placeholder: "Example: 27.2.1, Steam build 27314995"
+      label: Football Manager version
+      description: Enter Unknown if you cannot check.
+      placeholder: "Example: 27.2.1"
     validations:
       required: true
   - type: input
@@ -58,23 +53,17 @@ body:
     attributes:
       label: FM27 Access version
       description: Give the installed mod version, or the version you tried to install. Enter Unknown if needed.
-      placeholder: "Example: 0.8.1"
+      placeholder: "Example: 0.9.0"
     validations:
       required: true
-  - type: input
-    id: screen-reader
-    attributes:
-      label: Screen reader and version
-      description: Include each screen reader you used to test this problem, if applicable.
-      placeholder: "Example: NVDA 2026.1 and JAWS 2026"
   - type: textarea
     id: setup
     attributes:
       label: Other details about your setup
       description: >
-        Include details that affect the problem, such as Windows version, game language, game mode,
-        online host or guest, browse or focus mode, other mods, installer version, and how you installed or updated.
-        If another platform or edition was selected, name it here.
+        Include details that affect the problem, such as your Mac model, game language, game mode,
+        online host or guest, changed VoiceOver settings, other mods, and how you installed or updated.
+        If you have the game from another store, name it here.
   - type: textarea
     id: evidence
     attributes:
