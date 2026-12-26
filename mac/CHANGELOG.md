@@ -3,6 +3,11 @@
 What we change for the Mac. The [changelog of the mod](../CHANGELOG.md) has
 everything else.
 
+## 0.9.0.1 - 2026-12-26
+
+- The app keeps itself up to date. Each time you open it, it first looks for a
+  new version. If there is one, the app downloads it, installs it and restarts.
+
 ## 0.9.0 - 2026-12-26
 
 The first version for the Mac, made from FM27 Access 0.9.0.

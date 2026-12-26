@@ -43,7 +43,7 @@ final class Other: NSRunningApplication, @unchecked Sendable { let pid: pid_t, i
 func process() throws -> Process { let p = Process(); p.executableURL = URL(filePath: "/bin/sleep"); p.arguments = ["60"]; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try p.run(); return p }
 
 @MainActor final class Scene {
-  let port: UInt16, apps = NotificationCenter(); var it: Companion!, game: Game?, fronts = 0, quits = 0, starts = 0, pages: [String] = [], problems: [Problem] = [], held: Bool, tell: ((String) -> Void)?
+  let port: UInt16, apps = NotificationCenter(); var it: Companion!, game: Game?, fronts = 0, quits = 0, starts = 0, looks = 0, pages: [String] = [], problems: [Problem] = [], held: Bool, tell: ((String) -> Void)?
   // The start does what mac/Setup.swift does: it comes back when the game's page is there, or throws what is in the way. The player presses the buttons in answers.
   init(held: Bool = false, fails: [Problem] = [], answers: [String] = [], page: String? = nil, up: Bool = true) {
     port = freePort(); self.held = held; var fails = fails, answers = answers
@@ -88,6 +88,32 @@ extension Scene {
 }
 
 @MainActor let tests: [(String, () async throws -> Void)] = [
+  ("looks for a new version before anything else, and closes when that one is open", {
+    let s = Scene(answers: ["Start Game"], up: false); var going = true; s.it.update = { say throws(Problem) in s.looks += 1; say("Looking for a new version.", false); while going { await rest(20) }; return true }; s.it.begin()
+    try await until("a word about it") { await s.js("return document.body.innerText").contains("Looking for a new version") }; await rest(300); try same([s.starts, s.quits], [0, 0], "starts, closed while it looks"); going = false
+    try await until("closed") { s.quits == 1 }; await rest(300); try same([s.looks, s.starts, s.problems.count], [1, 0, 0], "looked, starts, problems")
+  }),
+  ("starts the game when there is no new version, and looks only once", {
+    let p = Problem(title: "Steam wasn't open", text: "Sign in.", button: "Start Game"), s = Scene(fails: [p, p], answers: ["Start Game", "Start Game"]); s.it.update = { _ throws(Problem) in s.looks += 1; try? await Task.sleep(for: .milliseconds(50)); return false }; try await s.opened(); try same([s.looks, s.starts, s.quits], [1, 3, 0], "looked, starts, closed")
+  }),
+  ("lets the player go on when the new version did not work, or get it by hand", {
+    let p = Problem(title: "It didn't work", text: "Version 2 is out.", button: "Open the Download Page", opens: URL(string: "https://example.org/new")!, other: "Play Now"); let s = Scene(answers: ["Play Now"]); s.it.update = { _ throws(Problem) in throw p }; try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons")
+    try await s.opened(); try same(s.problems, [p], "told"); try same([s.starts, s.pages.count, s.quits], [1, 0, 0], "starts, pages opened, closed"); let t = Scene(answers: ["Open the Download Page"]); t.it.update = { _ throws(Problem) in throw p }; t.it.begin()
+    try await until("closed") { t.quits == 1 }; await rest(200); try same(t.pages, ["https://example.org/new"], "opened"); try same(t.starts, 0, "starts")
+  }),
+  ("has a button to play at once while a new version is on its way, and only then", {
+    let s = Scene(held: true), button = { await s.js("const b = [...document.querySelectorAll('button')].find(b => b.checkVisibility()); return b ? b.textContent : 'none'") }; var next = false
+    s.it.update = { say throws(Problem) in say("Looking.", false); while !next { await rest(10) }; say("Version 2 is on its way.", true); while !Task.isCancelled { await rest(10) }; return false }; s.it.begin()
+    try await until("the first word") { await s.js("return document.body.innerText").contains("Looking.") }; try same(await button(), "none", "button while it looks"); next = true; try await until("the button") { await button() == "Play Now" }; try same(s.starts, 0, "starts before it is pressed")
+    _ = await s.js("document.querySelector('button').click()"); try await until("the start") { await s.js("return document.body.innerText").contains("Football Manager is starting.") }; try same(await button(), "none", "button while the game starts"); try same([s.starts, s.quits, s.problems.count], [1, 0, 0], "starts, closed, problems")
+    s.held = false; try await until("the game's page") { await s.js("return document.title") == "Staff" }
+  }),
+  // VoiceOver reads the window first. What comes before it is done with that would get lost.
+  ("gives VoiceOver time for the window, however soon the next word comes", {
+    let s = Scene(held: true); s.it.web.configuration.userContentController.addUserScript(WKUserScript(source: "window.said = []; document.ariaNotify = t => said.push(t + ' ' + (performance.now() >= 950))", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    s.it.update = { say throws(Problem) in say("Looking.", false); await rest(400); say("Nearly there.", false); await rest(200); return false }; s.it.begin(); try await until("said") { await s.js("return said.at(-1)?.startsWith('Football Manager is starting.')") == "1" }; try same(await s.js("return said.filter(t => t.endsWith('false')).join()"), "", "said too early")
+    s.tell!("Getting the mod ready."); try await until("the next word") { await s.js("return said.at(-1)") == "Getting the mod ready. true" }
+  }),
   ("says that the game is starting, then shows its page and comes to the front", {
     let s = Scene(held: true); s.it.begin()
     try await until("a word about the start") { await s.js("return document.body.innerText").contains("Football Manager is starting") }
@@ -171,8 +197,8 @@ extension Scene {
     try same(await s.js("return got.join(' ')"), (keys.map { $0.2 } + ["Shift+KeyC", "Shift+KeyH", "Shift+KeyM"]).joined(separator: " "), "keys on the page")
   }),
   ("Command with R, Plus, Minus and 0 reloads and zooms, and the size is kept", {
-    let s = Scene(); try await s.opened(); NSApp.mainMenu = s.it.menu(); await s.press("+", 24, .command); await s.press("=", 24, .command); let big = s.it.web.pageZoom; try same(big > 1.3, true, "bigger"); await s.press("-", 27, .command); try same(s.it.web.pageZoom < big, true, "smaller again")
-    try same(Scene().it.web.pageZoom, s.it.web.pageZoom, "size in a new window"); await s.press("0", 29, .command); try same(s.it.web.pageZoom, 1, "back to normal"); await s.press("r", 15, .command); try await until("loaded again") { s.game!.asked.filter { $0 == "/" }.count == 2 }
+    let s = Scene(); try await s.opened(); NSApp.mainMenu = s.it.menu(); await s.press("+", 24, .command); await s.press("=", 24, .command); try await until("bigger") { s.it.web.pageZoom > 1.3 }; let big = s.it.web.pageZoom; await s.press("-", 27, .command); try await until("smaller again") { s.it.web.pageZoom < big }
+    try same(Scene().it.web.pageZoom, s.it.web.pageZoom, "size in a new window"); await s.press("0", 29, .command); try await until("back to normal") { s.it.web.pageZoom == 1 }; await s.press("r", 15, .command); try await until("loaded again") { s.game!.asked.filter { $0 == "/" }.count == 2 }
   }),
   ("the menus have what a Mac user expects", {
     let s = Scene(), all = s.it.menu().items.flatMap { $0.submenu!.items }.filter { !$0.keyEquivalent.isEmpty }.map { "\($0.keyEquivalentModifierMask.contains(.option) ? "Option+" : "")\($0.keyEquivalent) \($0.action!)" }
@@ -184,7 +210,7 @@ extension Scene {
     let count: @convention(block) (AnyObject, Selector) -> Void = { w, _ in if w === s.it.window { beeps += 1 } }; method_setImplementation(m, imp_implementationWithBlock(count)); for k in [("k", UInt16(40)), ("\u{F702}", 123), ("\u{F701}", 125)] { await s.press(k.0, k.1) }; await rest(200); method_setImplementation(m, was); try same(beeps, 0, "sounds")
   }),
   ("goes on while the game covers it, and its sounds need no click", {
-    let s = Scene(); try await s.opened(); await s.cover(); try same(await s.js("return document.visibilityState"), "visible", "to the page it is")
+    let s = Scene(); try await s.opened(); await s.cover(); try await until("visible to the page") { await s.js("return document.visibilityState") == "visible" }
     let late = await s.js("let worst = 0, t = performance.now(); for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 15)); worst = Math.max(worst, performance.now() - t); t = performance.now(); } return worst < 300"); try same(late, "1", "a wait of 15 ms never takes long")
     try same(await s.js("const a = new AudioContext(); for (let i = 0; i < 100 && a.state !== 'running'; i++) { await new Promise(r => setTimeout(r, 20)); } const s = a.state; await a.close(); return s"), "running", "sound")
   }),

@@ -1,4 +1,5 @@
-// The mod's own window: it starts the game, shows the mod's page and closes with the game. Tests: tests/mac/window.sh
+// The mod's own window: it looks for a new version of the app, starts the game, shows the mod's page and closes with the game.
+// Tests: tests/mac/window.sh
 import Cocoa
 import WebKit
 
@@ -18,9 +19,11 @@ final class Window: NSWindow {
   private var coming: Task<Void, Never>?, came = Date.distantPast   // when it came forward for the game
 
   private let start: (@escaping @MainActor (String) -> Void) async throws(Problem) -> Void
-  private var starting: Task<Void, Never>?, now = "", listens = false   // what is going on until the game is there, and whether the first page can show it
+  private var starting: Task<Void, Never>?, now = ("", false), listens = false   // what is going on until the game is there, and whether the first page can show it
+  private var skip: () -> Void = {}   // ends the update, so that the game can start
 
   // main.swift says where these are, and the tests put something else in the place of the rest.
+  var update: (@escaping @MainActor (String, Bool) -> Void) async throws(Problem) -> Bool = { _ throws(Problem) in false }
   var report: () -> URL = { URL(string: Setup.site + "/issues/new/choose")! }
   var logs: () throws -> URL = { throw CocoaError(.fileNoSuchFile) }
   var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -76,6 +79,15 @@ final class Window: NSWindow {
   }
 
   private func run() async {
+    let looking = Task { () async -> Result<Bool, Problem> in do throws(Problem) { return .success(try await update(tell)) } catch { return .failure(error) } }
+    skip = looking.cancel
+    switch await looking.value {
+    case .success(true): return quit()
+    case .success(false): break
+    case .failure(let problem):
+      front()
+      if ask(problem) == problem.button, let page = problem.opens { open(page); return quit() }
+    }
     while true {
       do { try await start(tell); return load() } catch {
         front()
@@ -87,19 +99,27 @@ final class Window: NSWindow {
 
   // The page until the game's own is there. VoiceOver says each new word on it, the first one when it is done with the window.
   private static let first = """
-    <!doctype html><html lang="en"><title>FM27 Access</title><h1>FM27 Access</h1><p id="now"></p>
-    <script>let soon; function tell(text, wait) { now.textContent = text; clearTimeout(soon); soon = setTimeout(() => document.ariaNotify(text), wait); }</script>
+    <!doctype html><html lang="en"><title>FM27 Access</title><h1>FM27 Access</h1><p id="now"></p><button id="skip" onclick="location = 'skip:'" hidden>Play Now</button>
+    <script>
+    let soon, from;
+    function tell(text, may, wait) {
+      now.textContent = text; skip.hidden = !may; from ??= Date.now() + wait;
+      clearTimeout(soon); soon = setTimeout(() => document.ariaNotify(text), from - Date.now());
+    }
+    </script>
     """
-  private func tell(_ text: String) {
-    now = text
+  private func tell(_ text: String) { tell(text, false) }
+  // may: whether the player can have the game at once
+  private func tell(_ text: String, _ may: Bool) {
+    now = (text, may)
     if listens { show(after: 0) }
   }
-  private func show(after wait: Int) { web.evaluateJavaScript("tell(\(String(decoding: try! JSONEncoder().encode(now), as: UTF8.self)), \(wait))") }
+  private func show(after wait: Int) { web.evaluateJavaScript("tell(\(String(decoding: try! JSONEncoder().encode(now.0), as: UTF8.self)), \(now.1), \(wait))") }
 
   private func load() { web.load(URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData)) }
 
   func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
-    guard ours(web.url) else { listens = true; if !now.isEmpty { show(after: 1000) }; return }
+    guard ours(web.url) else { listens = true; if !now.0.isEmpty { show(after: 1000) }; return }
     guard !shown else { return }
     shown = true
     window.makeFirstResponder(web)
@@ -117,7 +137,8 @@ final class Window: NSWindow {
 
   private func ours(_ u: URL?) -> Bool { u?.scheme == address.scheme && u?.host() == address.host() && u?.port == address.port }
   func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-    ours(action.request.url) || action.request.url?.scheme == "about" ? .allow : .cancel
+    if action.request.url?.scheme == "skip" { skip() }
+    return ours(action.request.url) || action.request.url?.scheme == "about" ? .allow : .cancel
   }
 
   // The game's own window opens at about the time its page is ready. macOS brings it to the front then, and once more when it

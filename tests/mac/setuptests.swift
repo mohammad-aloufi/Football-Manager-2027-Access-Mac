@@ -34,7 +34,7 @@ func program(_ texts: [String: String]) async throws -> URL {
   var run: URL { home.appending(path: "run") }
   var programs = ["/x/steam_osx"], opened = 0, said: [String] = [], up: () -> Bool = { false }
   lazy var it: Setup = {
-    var s = Setup(steam: steam, home: home, contents: contents); s.programs = { self.programs }; s.openSteam = { self.opened += 1 }; s.pageUp = { self.up() }; s.wait = 4; s.extra = ["PRETEND": self.all.path]; return s
+    var s = Setup(steam: steam, home: home, contents: contents); s.programs = { self.programs }; s.openSteam = { self.opened += 1 }; s.pageUp = { self.up() }; s.wait = 30; s.extra = ["PRETEND": self.all.path]; return s
   }()
 
   init() throws {
@@ -145,7 +145,7 @@ func program(_ texts: [String: String]) async throws -> URL {
   }),
   ("says so when the game closes too early or never gets ready", {
     let m = try Mac(); try m.put("", m.all.appending(path: "ends-early")); var p = try await m.problem(); try same(p.title.contains("closed") && p.opens == m.it.report, true, "told that it closed"); let closed = try files.attributesOfItem(atPath: m.all.appending(path: "started").path)[.modificationDate] as! Date; try same(Date().timeIntervalSince(closed) < 2, true, "at once")
-    try files.removeItem(at: m.all.appending(path: "ends-early")); p = try await m.problem(); try same(p.title.contains("didn't get ready") && p.opens == m.it.report, true, "told that it takes too long"); try m.put("", m.all.appending(path: "end"))
+    try files.removeItem(at: m.all.appending(path: "ends-early")); m.it.wait = 2; p = try await m.problem(); try same(p.title.contains("didn't get ready") && p.opens == m.it.report, true, "told that it takes too long"); try m.put("", m.all.appending(path: "end"))
   }),
   ("what nobody expected is told as well, and the report has the versions in it", {
     let m = try Mac(); try m.put("in the way", m.home); let p = try await m.problem(); try same(p.opens, m.it.report, "its page"); try same(p.text.contains("FM27 Access"), true, "text: \(p.text)")

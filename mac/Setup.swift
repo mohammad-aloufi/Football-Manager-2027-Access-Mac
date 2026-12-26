@@ -5,8 +5,8 @@ import Foundation
 /// What is in the way, in words for the player. The button opens a page, or goes on once the player has put it right.
 struct Problem: Error, Equatable {
   let title: String, text: String
-  var button: String?, opens: URL?
-  var buttons: [String] { [button, "Quit"].compactMap { $0 } }
+  var button: String?, opens: URL?, other = "Quit"
+  var buttons: [String] { [button, other].compactMap { $0 } }
 }
 
 struct Setup {

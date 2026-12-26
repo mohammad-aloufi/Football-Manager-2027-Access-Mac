@@ -16,6 +16,11 @@ in the folders beside this one. The page's part for the Mac is
   player's Mac and are never part of a download.
 - `loader` builds BepInEx for Apple silicon. The three patches are our changes.
 - `Window.swift` starts the game, shows the mod's page and closes with the game.
+- `Update.swift` runs before all of that. It asks GitHub for the newest release of
+  this repository. A release has the tag `mac-v` with the version, and a file
+  whose name begins with `FM27-Access-Mac`. If the version is newer than the app,
+  `Update.swift` downloads it, checks that the same developer signed it, puts it
+  in the app's place and opens it.
 
 ## Build it
 
@@ -27,9 +32,12 @@ mac/loader/build.sh ~/fm27-loader
 mac/build.sh ~/fm27-app ~/fm27-loader ~/"Library/Application Support/Steam/steamapps/common/Football Manager 27/fm.app"
 ```
 
-The app is then in `~/fm27-app`. It is made for your own Mac. To give it to
-others, `mac/release.sh` signs it with an Apple Developer account, has Apple
-check it and packs it.
+The app is then in `~/fm27-app`. It is made for your own Mac and does not look for
+new versions. To give it to others, `mac/release.sh` signs it with an Apple
+Developer account, has Apple check it and packs it.
+
+The version is the newest one in `CHANGELOG.md`. It begins with the version of the
+mod, so 0.9.0.1 is our first change to 0.9.0.
 
 ## Test it
 
@@ -38,12 +46,13 @@ None of these opens the game or shows anything on the screen.
 ```bash
 tests/mac/setup.sh
 tests/mac/window.sh
+tests/mac/update.sh
 swiftc -O tests/mac/run.swift -o ~/fm27-app/run && ~/fm27-app/run FM27Access.Plugin/Server
 tests/mac/prepare.sh ~/"Library/Application Support/FM27 Access/run" "/Applications/FM27 Access.app/Contents/MacOS/prepare"
 tests/mac/app.sh ~/"fm27-app/FM27 Access.app" ~/"Library/Application Support/Steam/steamapps/common/Football Manager 27/fm.app"
 ```
 
 They test, in this order, getting a Mac ready and starting the game, the mod's
-window, the page in Safari's engine, making the files from the game, and the
-finished app from a clean start. The mod itself has its tests in
+window, getting a new version, the page in Safari's engine, making the files from
+the game, and the finished app from a clean start. The mod itself has its tests in
 `FM27Access.Tests` and `tests/companion`.
