@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Prepare.dll for the Mac app. BepInExDir is a folder with the Mac loader, as for the mod itself. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../FM27Access.Speech/FM27Access.Speech.csproj" />
+    <Reference Include="$(BepInExDir)/core/BepInEx.Core.dll;$(BepInExDir)/core/BepInEx.Unity.Common.dll;$(BepInExDir)/core/AssetRipper.Primitives.dll" Private="false" />
+  </ItemGroup>
+</Project>

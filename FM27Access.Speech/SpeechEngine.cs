@@ -12,6 +12,7 @@ public static class SpeechEngine
     {
         if (_initialized)
             throw new InvalidOperationException("SpeechEngine.Initialize() called twice.");
+        if (OperatingSystem.IsMacOS()) { _initialized = true; return; }   // the page speaks there, through VoiceOver
 
         var config = prism_config_init();
 
@@ -66,6 +67,7 @@ public static class SpeechEngine
     {
         if (!_initialized)
             throw new InvalidOperationException("SpeechEngine.Speak() called before Initialize().");
+        if (OperatingSystem.IsMacOS()) return;
 
         var err = prism_backend_speak(_backend, text, interrupt);
         if (err != PrismError.Ok)

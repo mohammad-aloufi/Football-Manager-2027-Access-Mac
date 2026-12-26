@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>FM27Access</string>
+	<key>CFBundleIdentifier</key><string>fm27access.mac</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>FM27 Access</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<!-- mac/build.sh puts the mod's version here. -->
+	<key>CFBundleShortVersionString</key><string>0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<!-- The lists inside the mod's page need the web engine of this version. -->
+	<key>LSMinimumSystemVersion</key><string>27.0</string>
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<!-- macOS asks these in this app's name, because it starts the game. -->
+	<key>NSCameraUsageDescription</key><string>Football Manager can use the camera for your manager's picture.</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>Football Manager can use a photo for your manager's picture.</string>
+</dict>
+</plist>

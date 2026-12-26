@@ -8,6 +8,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Server\app.js" />
     <EmbeddedResource Include="Server\idiomorph.min.js" />
+    <EmbeddedResource Include="Server\mac.js" />
     <EmbeddedResource Include="PanelProfiles/*.json" LogicalName="FM27Access.Plugin.PanelProfiles.%(Filename).json" />
     <!-- Match audio-cue sounds. Authored filenames have spaces; LogicalName gives each a clean,
          space-free resource id (FM27Access.Plugin.Sounds.<name>.wav) that SoundAssets loads and

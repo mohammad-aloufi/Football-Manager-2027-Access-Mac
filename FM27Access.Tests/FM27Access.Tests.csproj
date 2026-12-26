@@ -39,6 +39,8 @@
     <Compile Include="..\FM27Access.Plugin\Server\HttpRequestTrace.cs" Link="Server\HttpRequestTrace.cs" />
     <Compile Include="..\FM27Access.Plugin\Server\HttpRequestReader.cs" Link="Server\HttpRequestReader.cs" />
     <Compile Include="..\FM27Access.Plugin\Server\HttpResponseWriter.cs" Link="Server\HttpResponseWriter.cs" />
+    <Compile Include="..\FM27Access.Plugin\Contexts\LateCells.cs" Link="Contexts\LateCells.cs" />
+    <Compile Include="..\FM27Access.Plugin\Server\SpokenLines.cs" Link="Server\SpokenLines.cs" />
     <Compile Include="..\FM27Access.Plugin\Server\InlineTextSpacing.cs" Link="Server\InlineTextSpacing.cs" />
     <Compile Include="..\FM27Access.Plugin\Server\DateCalendarNavigation.cs" Link="Server\DateCalendarNavigation.cs" />
     <Compile Include="..\FM27Access.Plugin\Server\SettingsFileWriter.cs" Link="Server\SettingsFileWriter.cs" />

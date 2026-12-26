@@ -1,0 +1,275 @@
+diff --git a/BepInEx.Preloader.Core/PlatformUtils.cs b/BepInEx.Preloader.Core/PlatformUtils.cs
+index 917a7a8..9bfa502 100644
+--- a/BepInEx.Preloader.Core/PlatformUtils.cs
++++ b/BepInEx.Preloader.Core/PlatformUtils.cs
+@@ -54,14 +54,16 @@ internal static class PlatformUtils
+ 
+         if (platID.Contains("win"))
+             current = Platform.Windows;
+-        else if (platID.Contains("mac") || platID.Contains("osx"))
++        else if (platID.Contains("mac") || platID.Contains("osx") ||
++                 // .NET reports macOS as plain "Unix".
++                 platID.Contains("unix") && File.Exists("/System/Library/CoreServices/SystemVersion.plist"))
+             current = Platform.MacOS;
+         else if (platID.Contains("lin") || platID.Contains("unix"))
+             current = Platform.Linux;
+ 
+         if (current.Is(Platform.Linux) && Directory.Exists("/data") && File.Exists("/system/build.prop"))
+             current = Platform.Android;
+-        else if (current.Is(Platform.Unix) && Directory.Exists("/System/Library/AccessibilityBundles"))
++        else if (current.Is(Platform.Unix) && !current.Is(Platform.MacOS) && Directory.Exists("/System/Library/AccessibilityBundles"))
+             current = Platform.iOS;
+ 
+         if (current.Is(Platform.Windows))
+@@ -130,6 +132,11 @@ internal static class PlatformUtils
+             typeof(object).Module.GetPEKind(out var peKind, out var machine);
+             if (machine == (ImageFileMachine) 0x01C4 /* ARM, .NET Framework 4.5 */)
+                 current |= Platform.ARM;
++#if !NET35
++            // The PE kind of the core library doesn't tell on .NET.
++            if (RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64)
++                current |= Platform.ARM;
++#endif
+         }
+ 
+         PlatformHelper.Current = current;
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/BepInEx.Unity.IL2CPP.csproj b/Runtimes/Unity/BepInEx.Unity.IL2CPP/BepInEx.Unity.IL2CPP.csproj
+index 84c43e8..d6b3f5a 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/BepInEx.Unity.IL2CPP.csproj
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/BepInEx.Unity.IL2CPP.csproj
+@@ -22,7 +22,7 @@
+         <PackageReference Include="Microsoft.Extensions.Logging" Version="6.0.0" IncludeAssets="compile" PrivateAssets="all" />
+         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.1" IncludeAssets="compile" PrivateAssets="all" />
+         <PackageReference Include="MonoMod.RuntimeDetour" Version="22.7.31.1" />
+-        <PackageReference Include="Samboy063.Cpp2IL.Core" Version="2022.1.0-development.1772" />
++        <Reference Include="$(PackageCore)/Cpp2IL.Core.dll;$(PackageCore)/LibCpp2IL.dll;$(PackageCore)/AsmResolver.dll;$(PackageCore)/AsmResolver.DotNet.dll;$(PackageCore)/AsmResolver.PE.dll;$(PackageCore)/AsmResolver.PE.File.dll" Private="false" />
+     </ItemGroup>
+     <ItemGroup>
+         <Reference Include="Unity.InputSystem">
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/BaseNativeDetour.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/BaseNativeDetour.cs
+index a8b0ae9..0968588 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/BaseNativeDetour.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/BaseNativeDetour.cs
+@@ -2,6 +2,7 @@ using System;
+ using System.Reflection;
+ using System.Runtime.InteropServices;
+ using BepInEx.Logging;
++using BepInEx.Preloader.RuntimeFixes;
+ using MonoMod.RuntimeDetour;
+ 
+ namespace BepInEx.Unity.IL2CPP.Hook;
+@@ -74,7 +75,11 @@ internal abstract class BaseNativeDetour<T> : INativeDetour where T : BaseNative
+         if (!typeof(Delegate).IsAssignableFrom(typeof(TDelegate)))
+             throw new InvalidOperationException($"Type {typeof(TDelegate)} not a delegate type.");
+ 
+-        _ = GenerateTrampoline(typeof(TDelegate).GetMethod("Invoke"));
++        // The proxy method is only for callers that ask for a MethodBase. MonoMod can't build it on Apple Silicon.
++        if (AppleSiliconDetourFix.Applies)
++            Prepare();
++        else
++            _ = GenerateTrampoline(typeof(TDelegate).GetMethod("Invoke"));
+ 
+         return Marshal.GetDelegateForFunctionPointer<TDelegate>(TrampolinePtr);
+     }
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/Dobby/DobbyDetour.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/Dobby/DobbyDetour.cs
+index 022de28..9fe1a9a 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/Dobby/DobbyDetour.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/Dobby/DobbyDetour.cs
+@@ -1,4 +1,5 @@
+ using System;
++using System.Runtime.InteropServices;
+ 
+ namespace BepInEx.Unity.IL2CPP.Hook.Dobby;
+ 
+@@ -6,16 +7,40 @@ internal class DobbyDetour : BaseNativeDetour<DobbyDetour>
+ {
+     public DobbyDetour(nint originalMethodPtr, Delegate detourMethod) : base(originalMethodPtr, detourMethod) { }
+ 
+-    protected override void ApplyImpl() => DobbyLib.Commit(OriginalMethodPtr);
++    protected override void ApplyImpl() => Check(DobbyLib.Commit(OriginalMethodPtr), "commit");
+ 
+     protected override unsafe void PrepareImpl()
+     {
++        if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64) RequireRoomForArm64Jump(OriginalMethodPtr);
++
+         nint trampolinePtr = 0;
+-        DobbyLib.Prepare(OriginalMethodPtr, DetourMethodPtr, &trampolinePtr);
++        Check(DobbyLib.Prepare(OriginalMethodPtr, DetourMethodPtr, &trampolinePtr), "prepare");
+         TrampolinePtr = trampolinePtr;
+     }
+ 
+     protected override void UndoImpl() => DobbyLib.Destroy(OriginalMethodPtr);
+ 
+     protected override void FreeImpl() { }
++
++    private void Check(int result, string step)
++    {
++        if (result != 0)
++            throw new InvalidOperationException($"Dobby failed to {step} a hook at 0x{OriginalMethodPtr:X} ({result})");
++    }
++
++    /// <summary>
++    ///     Dobby writes up to 16 bytes at the start of the function. If the function ends before that, the jump would
++    ///     overwrite whatever comes next, so refuse instead of corrupting the game.
++    /// </summary>
++    private static void RequireRoomForArm64Jump(nint function)
++    {
++        for (var i = 0; i < 3; i++)
++        {
++            var instruction = (uint) Marshal.ReadInt32(function + i * 4);
++            var isReturn = (instruction & 0xFFFFFC1F) == 0xD65F0000;
++            var isBranch = (instruction & 0xFC000000) == 0x14000000 || (instruction & 0xFFFFFC1F) == 0xD61F0000;
++            if (isReturn || isBranch)
++                throw new NotSupportedException($"The function at 0x{function:X} is only {(i + 1) * 4} bytes long, too short to hook on arm64");
++        }
++    }
+ }
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/INativeDetour.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/INativeDetour.cs
+index 61ec72c..69a3103 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/INativeDetour.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Hook/INativeDetour.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Collections.Generic;
+ using System.Reflection;
+ using System.Runtime.InteropServices;
+@@ -58,6 +58,9 @@ public interface INativeDetour : IDetour
+     private static nint FollowExportThunks(nint func)
+     {
+         if (func == 0) return func;
++        // The opcodes below are x86. On arm64 the same bytes are part of unrelated instructions.
++        if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64) return FollowArm64Branches(func);
++        if (RuntimeInformation.ProcessArchitecture is not (Architecture.X86 or Architecture.X64)) return func;
+         var fn = func;
+         for (var hops = 0; hops < 8; hops++)
+         {
+@@ -86,6 +89,19 @@ public interface INativeDetour : IDetour
+         return fn;
+     }
+ 
++    /// <summary>arm64: a function that starts with an unconditional branch (B) is a stub for the branch's target.</summary>
++    private static nint FollowArm64Branches(nint func)
++    {
++        for (var hops = 0; hops < 8; hops++)
++        {
++            var instruction = (uint) Marshal.ReadInt32(func);
++            if ((instruction & 0xFC000000) != 0x14000000) break;
++            func += (nint) ((int) (instruction << 6) >> 6) * 4; // signed 26-bit word offset
++        }
++
++        return func;
++    }
++
+     public static INativeDetour CreateAndApply<T>(nint from, T to, out T original)
+         where T : Delegate
+     {
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
+index 5fcdb35..699b4e4 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/IL2CPPChainloader.cs
+@@ -58,7 +58,8 @@ public class IL2CPPChainloader : BaseChainloader<BasePlugin>
+         base.Initialize(gameExePath);
+         Instance = this;
+ 
+-        if (!NativeLibrary.TryLoad("GameAssembly", typeof(IL2CPPChainloader).Assembly, null, out var il2CppHandle))
++        if (!NativeLibrary.TryLoad("GameAssembly", typeof(IL2CPPChainloader).Assembly, null, out var il2CppHandle) &&
++            !NativeLibrary.TryLoad(Il2CppInteropManager.GameAssemblyPath, out il2CppHandle))
+         {
+             Logger.Log(LogLevel.Fatal,
+                        "Could not locate Il2Cpp game assembly (GameAssembly.dll, UserAssembly.dll or libil2cpp.so). The game might be obfuscated or use a yet unsupported build of Unity.");
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
+index f09ef92..42b05d7 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs
+@@ -366,7 +366,15 @@ internal static partial class Il2CppInteropManager
+             cpp2IlLogger.LogError($"[{s}] {message.Trim()}");
+ 
+         var unityVersion = UnityInfo.Version;
+-        Cpp2IlApi.InitializeLibCpp2Il(GameAssemblyPath, metadataPath, unityVersion, false);
++        if (MachOSlice.TryExtractX64(GameAssemblyPath, out var x64Slice))
++        {
++            Logger.LogInfo($"Reading the x86_64 half of the universal {Path.GetFileName(GameAssemblyPath)} ({x64Slice.Length / (1024 * 1024)} MB)");
++            Cpp2IlApi.InitializeLibCpp2Il(x64Slice, File.ReadAllBytes(metadataPath), unityVersion, false);
++        }
++        else
++        {
++            Cpp2IlApi.InitializeLibCpp2Il(GameAssemblyPath, metadataPath, unityVersion, false);
++        }
+ 
+         List<Cpp2IlProcessingLayer> processingLayers = new() { new AttributeInjectorProcessingLayer(), };
+ 
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/MachOSlice.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/MachOSlice.cs
+new file mode 100644
+index 0000000..b684296
+--- /dev/null
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/MachOSlice.cs
+@@ -0,0 +1,53 @@
++using System;
++using System.Buffers.Binary;
++using System.IO;
++
++namespace BepInEx.Unity.IL2CPP;
++
++/// <summary>
++///     Cpp2IL reads single-architecture Mach-O files only, while Unity ships universal ones (Intel and Apple Silicon in
++///     one file). The metadata both halves describe is the same, so the Intel half is enough to generate from.
++/// </summary>
++internal static class MachOSlice
++{
++    private const uint FatMagic = 0xCAFEBABE;
++    private const uint FatMagic64 = 0xCAFEBABF;
++    private const uint CpuTypeX64 = 0x01000007;
++
++    public static bool TryExtractX64(string path, out byte[] slice)
++    {
++        slice = null;
++        using var file = File.OpenRead(path);
++        Span<byte> header = stackalloc byte[8];
++        if (file.Read(header) != header.Length) return false;
++
++        var magic = BinaryPrimitives.ReadUInt32BigEndian(header);
++        if (magic != FatMagic && magic != FatMagic64) return false;
++
++        var count = BinaryPrimitives.ReadUInt32BigEndian(header[4..]);
++        if (count > 16) return false; // Java class files share the magic number
++
++        var entry = new byte[magic == FatMagic64 ? 32 : 20];
++        for (var i = 0; i < count; i++)
++        {
++            if (file.Read(entry) != entry.Length) return false;
++            if (BinaryPrimitives.ReadUInt32BigEndian(entry) != CpuTypeX64) continue;
++
++            var (offset, size) = magic == FatMagic64
++                                     ? (BinaryPrimitives.ReadInt64BigEndian(entry.AsSpan(8)), BinaryPrimitives.ReadInt64BigEndian(entry.AsSpan(16)))
++                                     : (BinaryPrimitives.ReadUInt32BigEndian(entry.AsSpan(8)), BinaryPrimitives.ReadUInt32BigEndian(entry.AsSpan(12)));
++            slice = new byte[size];
++            file.Position = offset;
++            for (var read = 0; read < slice.Length;)
++            {
++                var n = file.Read(slice, read, slice.Length - read);
++                if (n == 0) throw new EndOfStreamException($"{path} is shorter than its header says");
++                read += n;
++            }
++
++            return true;
++        }
++
++        return false;
++    }
++}
+diff --git a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Preloader.cs b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Preloader.cs
+index 690d4ef..7bea895 100644
+--- a/Runtimes/Unity/BepInEx.Unity.IL2CPP/Preloader.cs
++++ b/Runtimes/Unity/BepInEx.Unity.IL2CPP/Preloader.cs
+@@ -26,7 +26,9 @@ public static class Preloader
+         try
+         {
+             HarmonyBackendFix.Initialize();
+-            ConsoleSetOutFix.Apply();
++            // This one patches a managed method, which MonoMod can't do on Apple Silicon under CoreCLR.
++            if (!AppleSiliconDetourFix.Applies)
++                ConsoleSetOutFix.Apply();
+             UnityInfo.Initialize(Paths.ExecutablePath, Paths.GameDataPath);
+ 
+             ConsoleManager.Initialize(false, true);

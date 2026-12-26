@@ -5,10 +5,6 @@ open-source mod for blind and low-vision players. It shows the game's menus,
 reports and controls in its own window, as headings, tables, links and forms
 that VoiceOver can read.
 
-Do you play on Windows? Get the
-[original mod](https://github.com/leoguimaoficial/Football-Manager-2027-Access).
-The other guides in this repository are for Windows too.
-
 ## Based on Leo Guima's work
 
 [Leo Guima](https://github.com/leoguimaoficial) is the original developer of
@@ -19,15 +15,35 @@ and most of the commands come from his mod. Without his work there would be no
 Mac version.
 
 On top of that, we added what the mod needs to run on a Mac with VoiceOver. When
-the Windows mod gets an update, we plan to bring it to the Mac too. We also plan
-to fix a few bugs that only happen on a Mac.
+his mod gets an update, we plan to bring it to the Mac too. We also plan to fix
+a few bugs that only happen on a Mac.
 
-## Download
+## Download and install
 
-There is no Mac download yet, because we are still testing. The first one will
-be on the
-[Releases page](https://github.com/mohammad-aloufi/Football-Manager-2027-Access-Mac/releases),
-and this page will then tell you how to install it.
+1. Go to the
+   [newest release](https://github.com/mohammad-aloufi/Football-Manager-2027-Access-Mac/releases/latest)
+   and download the zip file whose name starts with **FM27-Access-Mac**.
+2. Open the file in your Downloads folder. Safari may have done this already.
+   You get the app **FM27 Access**.
+3. Move the app to your Applications folder.
+4. Open it. macOS tells you that it was downloaded from the internet. Choose
+   **Open**.
+
+The first time, the app gets the mod ready for your game. This takes about a
+minute and needs the internet. Then it starts the game, and the mod opens in the
+app's own window.
+
+From then on, open FM27 Access instead of starting the game in Steam. The app
+changes nothing in the game itself. To play without the mod, start the game in
+Steam.
+
+### Update or remove it
+
+- **Update:** download the new version and move it to your Applications folder
+  in place of the old one. Your bookmarks and sound settings stay.
+- **Remove:** move the app to the Trash. The files it made are in the folder
+  `FM27 Access` in `~/Library/Application Support`, and you can delete that
+  folder too. Your game and your saves stay as they are.
 
 ## What you need
 
@@ -36,8 +52,8 @@ and this page will then tell you how to install it.
 - Football Manager 2027 from Steam.
 - VoiceOver, which is part of macOS.
 
-You do not need Rosetta. So far we have tested the mod with macOS 27.3 and
-Football Manager 27.2.1.
+You do not need Rosetta. So far we have tested the mod on one Mac, with
+macOS 27.3 and Football Manager 27.2.1.
 
 ## How to play
 
@@ -47,12 +63,11 @@ tables, links and form controls.
 
 ## Commands
 
-If you know the Windows commands, press Option where Windows uses Alt. Most of
-them work with Command as well, as listed here.
+Most commands use Command. A few use Option, because Command already does
+something else there on a Mac. Command+M, for example, minimizes the window.
 
-In a text field, Option types special letters such as ç, as usual on a Mac. Use
-the commands with Command there. For the menu, the calendar or the holiday
-window, leave the field first.
+In a text field, Option types special letters such as ç, as usual on a Mac. To
+use a command with Option, leave the field first.
 
 ### Anytime
 
@@ -126,7 +141,7 @@ Please do not send Mac problems to Leo Guima. We look after the Mac version.
 
 ## Credits and license
 
-- [FM27 Access for Windows](https://github.com/leoguimaoficial/Football-Manager-2027-Access)
+- [FM27 Access](https://github.com/leoguimaoficial/Football-Manager-2027-Access)
   is made by **Leo Guima**. This Mac version is based on it.
 - His mod builds on
   [Football Manager 2026 Access](https://github.com/DnDeezNuts/Football-Manager-2026-Access),
@@ -136,7 +151,14 @@ Please do not send Mac problems to Leo Guima. We look after the Mac version.
   [fm-cli](https://github.com/farukkavlak/fm-cli) by **farukkavlak** and
   [fm26-player-export-macos](https://github.com/DadMych/fm26-player-export-macos)
   by **DadMych**.
-- All credits and dependency notices are in [CREDITS.md](../CREDITS.md).
+- All credits and dependency notices are in [CREDITS.md](../CREDITS.md) and, for
+  the parts that only the Mac app has, in
+  [mac/loader/NOTICES.txt](../mac/loader/NOTICES.txt).
+
+Do you want to build the Mac app yourself or work on it?
+[mac/README.md](../mac/README.md) has the steps, and
+[mac/CHANGELOG.md](../mac/CHANGELOG.md) says what changed in each version. The
+other guides in this repository are for the Windows version.
 
 FM27 Access is an unofficial community project independent of Sports Interactive
 and SEGA. Football Manager and related trademarks belong to their respective

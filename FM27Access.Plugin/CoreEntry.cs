@@ -54,6 +54,8 @@ public static class CoreEntry
         Speech.SpeechPipeline.Observer = _bridge.SpeechHistory.Add;
         Server.Dev.DevEndpoints.Attach(_bridge.SpeechHistory, _bridge.LogHistory);
 #endif
+        // The mod's own voice needs Windows. On a Mac the page gets what it would say, and VoiceOver says it.
+        if (OperatingSystem.IsMacOS()) Speech.SpeechPipeline.SpeakAction += Server.SpokenLines.Current.Add;
         Server.RuntimeSurface.Configure(_bridge.CompanionSessionToken,asm.ManifestModule.ModuleVersionId.ToString());
         Server.AccessibilityServer.Start();
 
@@ -505,6 +507,7 @@ public static class CoreEntry
         // server and NavigationManager have moved to the replacement assembly.
         // Drop only our managed registrations; do not reset native providers,
         // close business-value channels or invoke any game command.
+        Speech.SpeechPipeline.SpeakAction -= Server.SpokenLines.Current.Add;
         Cache.Clear();
         Server.ServerHandles.Clear();
         Server.LiveValues.Clear();

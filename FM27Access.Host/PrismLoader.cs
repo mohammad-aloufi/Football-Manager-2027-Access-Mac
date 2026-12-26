@@ -13,6 +13,7 @@ internal static class PrismLoader
 {
     public static void Load()
     {
+        if (System.OperatingSystem.IsMacOS()) return;   // the page speaks there, through VoiceOver
         // TODO: platform detection per architecture Section 9f (Linux/macOS)
         var prismPath = Path.Combine(
             BepInEx.Paths.PluginPath,

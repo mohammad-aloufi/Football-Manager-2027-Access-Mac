@@ -1036,6 +1036,52 @@ internal sealed class TableContext : IContainerContext
         return HasUnresolvedDropdown(model) ? null : model;
     }
 
+    /// <summary>
+    /// Places in <paramref name="rows"/> where a cell that was blank when its row was read shows a text
+    /// by now (see <see cref="LateCells"/>). One pass over the realized window, WITHOUT scrolling, and
+    /// only the blank cells are looked at.
+    /// </summary>
+    public List<int> LateRows(IReadOnlyList<TableRow> rows)
+    {
+        var read = rows.Select(row => new LateCells.ReadRow(row.DataIndex, row.NativeIdentity,
+            Enumerable.Range(0, row.Cells.Count).Where(c => row.Cells[c].Blank).ToList())).ToList();
+        try { return LateCells.Find(read, LiveRows()); }
+        catch (System.Exception e)
+        {
+            Speech.Log.Warn($"[Table] LateRows failed: {e.GetType().Name}: {e.Message}");
+            return new List<int>();
+        }
+    }
+
+    private IEnumerable<LateCells.LiveRow> LiveRows()
+    {
+        var virtList = GetVirtualisedList();
+        if (virtList == null) yield break;
+        var vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
+        int activeCount = vl.GetActiveCount();
+        for (int i = 0; i < activeCount; i++)
+        {
+            var virtElem = vl.GetActiveItem(i);
+            var content = virtElem == null ? null : _virtualisedElementContentProperty.GetValue(virtElem);
+            if (content == null) continue;
+            var row = FindRowContent(new VisualElement(((Il2CppSystem.Object)content).Pointer));
+            if (row == null) continue;
+            List<VisualElement> cells = null;
+            yield return new LateCells.LiveRow(virtElem.Index, () => ReadRowIdentity(row),
+                c => c < (cells ??= CollectColumnCells(row)).Count && HasVisibleText(cells[c]));
+        }
+    }
+
+    private static bool HasVisibleText(VisualElement el)
+    {
+        if (!ElementBridge.IsVisible(el)) return false;
+        if (el.GetIl2CppType().Name == "SIText" && !string.IsNullOrWhiteSpace(el.TryCast<TextElement>()?.text)) return true;
+        int childCount = el.hierarchy.childCount;
+        for (int i = 0; i < childCount; i++)
+            if (HasVisibleText(el.hierarchy[i])) return true;
+        return false;
+    }
+
     // A native row may report its text binders ready before its sibling menu
     // caption is attached. Do not cache that partial interactive row as complete.
     private static bool HasUnresolvedDropdown(TableRow row)
@@ -1335,6 +1381,8 @@ internal sealed class TableContext : IContainerContext
             }
             var sprite = TryCreateSpriteAdapter(cell);
             if (sprite != null) model.Elements.Add(ToCellElement(sprite));
+            // A text the profile hides is there already and must not count as one to wait for.
+            else model.Blank = !HasVisibleText(cell);
             return model;
         }
         bool soleControl = stops.Count(stop => stop.CanActivate) == 1;
@@ -1802,6 +1850,8 @@ internal sealed class TableRow
 internal sealed class TableCell
 {
     public List<TableCellElement> Elements = new();
+    // Nothing to read, and no text in the game either. The game may still fill it in (see LateCells).
+    public bool Blank;
     public bool PlayerSwapFirst;
     // The squad "Inf" column's status flags, read off the game's ExpandingList rather than walked:
     // it parents only its first badge into the tree and builds the rest in a hover popup. Null when

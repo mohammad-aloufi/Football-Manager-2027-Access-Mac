@@ -1,0 +1,893 @@
+diff --git a/Il2CppInterop.Common/XrefScans/XrefScannerLowLevel.cs b/Il2CppInterop.Common/XrefScans/XrefScannerLowLevel.cs
+index a8d44d7..922e396 100644
+--- a/Il2CppInterop.Common/XrefScans/XrefScannerLowLevel.cs
++++ b/Il2CppInterop.Common/XrefScans/XrefScannerLowLevel.cs
+@@ -1,11 +1,16 @@
++using System.Runtime.InteropServices;
+ using Iced.Intel;
+ 
+ namespace Il2CppInterop.Common.XrefScans;
+ 
+ public static class XrefScannerLowLevel
+ {
++    public static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
++
+     public static IEnumerable<IntPtr> JumpTargets(IntPtr codeStart, bool ignoreRetn = false)
+     {
++        if (IsArm64)
++            return JumpTargetsArm64(codeStart, ignoreRetn);
+         return JumpTargetsImpl(XrefScanner.DecoderForAddress(codeStart), ignoreRetn);
+     }
+ 
+@@ -45,6 +50,8 @@ public static class XrefScannerLowLevel
+ 
+     public static IEnumerable<IntPtr> CallAndIndirectTargets(IntPtr pointer)
+     {
++        if (IsArm64)
++            return CallAndIndirectTargetsArm64(pointer);
+         return CallAndIndirectTargetsImpl(XrefScanner.DecoderForAddress(pointer, 1024 * 1024));
+     }
+ 
+@@ -97,4 +104,256 @@ public static class XrefScannerLowLevel
+                 throw new ArgumentOutOfRangeException();
+         }
+     }
++
++    /// <summary>
++    /// arm64 only: follow chains of tiny forwarding shims to the real function
++    /// body. Il2cpp API exports and some internal entry points are 1-4
++    /// instruction stubs ("b inner" or "cbz x0, ret; b inner"). Hooking a stub
++    /// is fatal on arm64: an inline hook needs 16 bytes, which overwrites
++    /// neighbouring instructions that other code branches into (SIGILL).
++    /// Hooking the branch target instead is safe and preserves the shim's
++    /// guard semantics for callers that go through it.
++    /// </summary>
++    public static IntPtr FollowThunks(IntPtr codeStart)
++    {
++        if (!IsArm64) return codeStart;
++
++        var current = (long)codeStart;
++        for (var depth = 0; depth < 8; depth++)
++        {
++            var ins0 = (uint)Marshal.ReadInt32((IntPtr)current);
++
++            // Pattern 1: unconditional far B as the very first instruction.
++            if ((ins0 & 0xFC000000u) == 0x14000000u)
++            {
++                var imm = (long)(ins0 & 0x03FFFFFFu);
++                if ((imm & 0x02000000) != 0) imm |= ~0x03FFFFFFL;
++                var target = current + (imm << 2);
++                if (Math.Abs(target - current) <= Arm64ShortBranchWindow) break;
++                current = target;
++                continue;
++            }
++
++            // Pattern 2: null-guard shim — CBZ/CBNZ with a short forward target,
++            // immediately followed by an unconditional far B to the body.
++            if ((ins0 & 0x7E000000u) == 0x34000000u)
++            {
++                var guardImm = (long)((ins0 >> 5) & 0x7FFFF);
++                if ((guardImm & 0x40000) != 0) guardImm |= ~0x7FFFFL;
++                var guardTarget = current + (guardImm << 2);
++                var ins1 = (uint)Marshal.ReadInt32((IntPtr)(current + 4));
++                if (guardTarget > current && guardTarget - current <= 16 &&
++                    (ins1 & 0xFC000000u) == 0x14000000u)
++                {
++                    var imm = (long)(ins1 & 0x03FFFFFFu);
++                    if ((imm & 0x02000000) != 0) imm |= ~0x03FFFFFFL;
++                    var target = current + 4 + (imm << 2);
++                    if (Math.Abs(target - (current + 4)) <= Arm64ShortBranchWindow) break;
++                    current = target;
++                    continue;
++                }
++            }
++
++            break;
++        }
++
++        return (IntPtr)current;
++    }
++
++    /// <summary>
++    /// arm64 only: the targets of BL and B from the start of a function up to its first RET or far B (a tail call).
++    /// For straight-line functions; it doesn't follow branches.
++    /// </summary>
++    public static IEnumerable<IntPtr> CallsUntilReturnOrTailCall(IntPtr codeStart)
++    {
++        for (var pc = (long)codeStart; pc < (long)codeStart + 0x100; pc += 4)
++        {
++            var ins = (uint)Marshal.ReadInt32((IntPtr)pc);
++            if ((ins & 0xFFFFFC1Fu) == 0xD65F0000u) // RET
++                yield break;
++            if ((ins & 0x7C000000u) != 0x14000000u) // neither B nor BL
++                continue;
++
++            var target = pc + ((long)((int)(ins << 6) >> 6) << 2); // signed 26-bit word offset
++            yield return (IntPtr)target;
++            if ((ins & 0x80000000u) == 0)
++                yield break;
++        }
++    }
++
++    /// <summary>
++    /// arm64 only: targets of far unconditional B instructions (tail calls)
++    /// in the function at <paramref name="codeStart"/>. x86 heuristics like
++    /// "GetGenericVirtualMethod is the last jump target" don't hold on arm64,
++    /// where helper BLs can follow the tail call in the instruction stream.
++    /// </summary>
++    public static IEnumerable<IntPtr> TailCallTargets(IntPtr codeStart)
++    {
++        for (var offset = 0; offset < Arm64ScanLimitBytes; offset += 4)
++        {
++            var pc = (long)codeStart + offset;
++            var ins = (uint)Marshal.ReadInt32((IntPtr)pc);
++
++            if (ins == 0 || (ins & 0xFFE0001Fu) == 0xD4200000u) // padding / BRK
++                yield break;
++
++            if ((ins & 0xFFFFFC1Fu) == 0xD65F0000u) // RET
++                yield break;
++
++            if ((ins & 0xFC000000u) == 0x14000000u) // B (not BL)
++            {
++                var imm = (long)(ins & 0x03FFFFFFu);
++                if ((imm & 0x02000000) != 0) imm |= ~0x03FFFFFFL;
++                var target = pc + (imm << 2);
++                if (Math.Abs(target - pc) > Arm64ShortBranchWindow)
++                    yield return (IntPtr)target;
++            }
++        }
++    }
++
++    // ------------------------------------------------------------------
++    // arm64 (AArch64) support. Iced is an x86-only decoder; on Apple
++    // Silicon we decode the fixed-width 4-byte A64 instruction stream
++    // directly. Semantics mirror the x86 implementation above:
++    //   - BL      => call, always yielded
++    //   - B       => unconditional branch; yielded unless it looks like a
++    //                short intra-function jump (x86 impl skips short jmps);
++    //                if it is the first flow control, treat as a tail-call
++    //                thunk and stop (same as x86)
++    //   - RET     => stop unless ignoreRetn
++    //   - BRK / all-zero words => function padding, stop
++    // ------------------------------------------------------------------
++    private const int Arm64ScanLimitBytes = 0x2000;
++
++    // x86 short jmps (skipped by the x86 impl) have a ±127 byte range; use
++    // the same window to filter arm64 intra-function forward/backward hops.
++    private const long Arm64ShortBranchWindow = 0x80;
++
++    private static IEnumerable<IntPtr> JumpTargetsArm64(IntPtr codeStart, bool ignoreRetn)
++    {
++        var firstFlowControl = true;
++
++        for (var offset = 0; offset < Arm64ScanLimitBytes; offset += 4)
++        {
++            var pc = (long)codeStart + offset;
++            var ins = (uint)Marshal.ReadInt32((IntPtr)pc);
++
++            if (ins == 0) // zero padding between functions
++                yield break;
++
++            if ((ins & 0xFFE0001Fu) == 0xD4200000u) // BRK
++                yield break;
++
++            if ((ins & 0xFFFFFC1Fu) == 0xD65F0000u) // RET
++            {
++                if (!ignoreRetn) yield break;
++                firstFlowControl = false;
++                continue;
++            }
++
++            if ((ins & 0x7C000000u) == 0x14000000u) // B (0b000101) / BL (0b100101), imm26
++            {
++                var isBl = (ins & 0x80000000u) != 0;
++                var imm = (long)(ins & 0x03FFFFFFu);
++                if ((imm & 0x02000000) != 0) imm |= ~0x03FFFFFFL; // sign-extend imm26
++                var target = pc + (imm << 2);
++
++                if (isBl)
++                {
++                    yield return (IntPtr)target;
++                }
++                else
++                {
++                    var isShort = Math.Abs(target - pc) <= Arm64ShortBranchWindow;
++                    if (!isShort)
++                    {
++                        yield return (IntPtr)target;
++                        if (firstFlowControl) yield break; // tail-call thunk
++                    }
++                }
++
++                firstFlowControl = false;
++                continue;
++            }
++
++            if ((ins & 0xFFFFFC1Fu) == 0xD61F0000u || // BR
++                (ins & 0xFFFFFC1Fu) == 0xD63F0000u)   // BLR
++            {
++                firstFlowControl = false;
++                continue;
++            }
++
++            if ((ins & 0xFF000010u) == 0x54000000u || // B.cond
++                (ins & 0x7E000000u) == 0x34000000u || // CBZ/CBNZ
++                (ins & 0x7E000000u) == 0x36000000u)   // TBZ/TBNZ
++            {
++                firstFlowControl = false;
++            }
++        }
++    }
++
++    private static IEnumerable<IntPtr> CallAndIndirectTargetsArm64(IntPtr codeStart)
++    {
++        // Mirrors the x86 version: yields call/jump targets plus addresses
++        // materialized into registers (arm64: ADRP+ADD pairs and ADR, the
++        // equivalent of RIP-relative LEA on x86).
++        var adrpValues = new long[32];
++        var adrpValid = new bool[32];
++
++        for (var offset = 0; offset < 1024 * 1024; offset += 4)
++        {
++            var pc = (long)codeStart + offset;
++            var ins = (uint)Marshal.ReadInt32((IntPtr)pc);
++
++            if (ins == 0 || (ins & 0xFFE0001Fu) == 0xD4200000u) // padding / BRK
++                yield break;
++
++            if ((ins & 0xFFFFFC1Fu) == 0xD65F0000u) // RET
++                yield break;
++
++            if ((ins & 0x7C000000u) == 0x14000000u) // B / BL
++            {
++                var imm = (long)(ins & 0x03FFFFFFu);
++                if ((imm & 0x02000000) != 0) imm |= ~0x03FFFFFFL;
++                yield return (IntPtr)(pc + (imm << 2));
++                continue;
++            }
++
++            if ((ins & 0x9F000000u) == 0x90000000u) // ADRP
++            {
++                var rd = (int)(ins & 0x1F);
++                var immLo = (long)((ins >> 29) & 0x3);
++                var immHi = (long)((ins >> 5) & 0x7FFFF);
++                var imm = (immHi << 2) | immLo;
++                if ((imm & 0x100000) != 0) imm |= ~0x1FFFFFL; // sign-extend imm21
++                adrpValues[rd] = (pc & ~0xFFFL) + (imm << 12);
++                adrpValid[rd] = true;
++                continue;
++            }
++
++            if ((ins & 0x9F000000u) == 0x10000000u) // ADR
++            {
++                var immLo = (long)((ins >> 29) & 0x3);
++                var immHi = (long)((ins >> 5) & 0x7FFFF);
++                var imm = (immHi << 2) | immLo;
++                if ((imm & 0x100000) != 0) imm |= ~0x1FFFFFL;
++                yield return (IntPtr)(pc + imm);
++                continue;
++            }
++
++            if ((ins & 0xFF800000u) == 0x91000000u) // ADD (immediate, 64-bit, no shift or LSL#12)
++            {
++                var rn = (int)((ins >> 5) & 0x1F);
++                if (adrpValid[rn])
++                {
++                    var imm12 = (long)((ins >> 10) & 0xFFF);
++                    if (((ins >> 22) & 1) != 0) imm12 <<= 12;
++                    yield return (IntPtr)(adrpValues[rn] + imm12);
++                    var rd = (int)(ins & 0x1F);
++                    adrpValid[rd] = rd == rn;
++                }
++                continue;
++            }
++        }
++    }
+ }
+diff --git a/Il2CppInterop.HarmonySupport/Il2CppDetourMethodPatcher.cs b/Il2CppInterop.HarmonySupport/Il2CppDetourMethodPatcher.cs
+index 2accee3..7b19e58 100644
+--- a/Il2CppInterop.HarmonySupport/Il2CppDetourMethodPatcher.cs
++++ b/Il2CppInterop.HarmonySupport/Il2CppDetourMethodPatcher.cs
+@@ -190,6 +190,13 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+     // Tries to guess whether a function needs a return buffer for the return struct, in all cases except win64 it's undefined behaviour
+     private static bool IsReturnBufferNeeded(int size)
+     {
++        // ARM64 passes the return buffer in x8 rather than as the first parameter. CoreCLR handles x8 itself
++        // when the trampoline returns the struct by value (see TrampolineHelpers.NativeReturnType)
++        if (TrampolineHelpers.IsArm64)
++        {
++            return false;
++        }
++
+         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+         {
+             // https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention?view=msvc-170#return-values
+@@ -213,7 +220,7 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+         var paramStartIndex = 0;
+ 
+         var managedReturnType = AccessTools.GetReturnedType(Original);
+-        var unmanagedReturnType = managedReturnType.NativeType();
++        var unmanagedReturnType = managedReturnType.NativeReturnType();
+ 
+         var returnSize = IntPtr.Size;
+ 
+@@ -327,6 +334,14 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+                 // Return the same pointer to the return buffer
+                 il.Emit(OpCodes.Ldarg_0);
+             }
++            else if (isReturnValueType && unmanagedReturnType != typeof(IntPtr))
++            {
++                // The struct is returned by value, so copy it out of the boxed object
++                il.Emit(OpCodes.Ldloc, managedReturnVariable);
++                il.Emit(OpCodes.Call, ObjectBaseToPtrNotNullMethodInfo);
++                EmitUnbox(il);
++                il.Emit(OpCodes.Ldobj, unmanagedReturnType);
++            }
+             else
+             {
+                 il.Emit(OpCodes.Ldloc, managedReturnVariable);
+@@ -376,6 +391,12 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+         {
+             var classPtr = Il2CppClassPointerStore.GetNativeClassPointer(managedParamType);
+ 
++            // A struct passed by reference arrives as a pointer to its data, so load the argument itself;
++            // one passed by value (x86, and up to 16 bytes on ARM64) arrives as its bytes, so load their address
++            var loadStructData = TrampolineHelpers.IsStructWrapperPassedByValue(managedParamType)
++                ? OpCodes.Ldarga_S
++                : OpCodes.Ldarg;
++
+             // il2cpp_value_box uses .NET boxing semantics which boxes Nullable<T> as just T,
+             // losing the HasValue field. Manually box Nullable<T> to preserve full data.
+             bool isNullable = managedParamType.IsGenericType &&
+@@ -391,7 +412,7 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+                 il.Emit(OpCodes.Call, AccessTools.Method(typeof(IL2CPP), nameof(IL2CPP.il2cpp_object_new)));
+                 var objLocal = il.DeclareLocal(typeof(IntPtr));
+                 il.Emit(OpCodes.Stloc, objLocal);
+-                il.Emit(Environment.Is64BitProcess ? OpCodes.Ldarg : OpCodes.Ldarga_S, argIndex);
++                il.Emit(loadStructData, argIndex);
+                 il.Emit(OpCodes.Ldloc, objLocal);
+                 il.Emit(OpCodes.Call, AccessTools.Method(typeof(IL2CPP), nameof(IL2CPP.il2cpp_object_unbox)));
+                 il.Emit(OpCodes.Ldc_I4, (int)valueSize);
+@@ -403,9 +424,8 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
+                 // Box struct into object first before conversion
+                 il.Emit(OpCodes.Ldc_I8, classPtr.ToInt64());
+                 il.Emit(OpCodes.Conv_I);
+-                // On x64, struct is always a pointer but it is a non-pointer on x86
+                 // We don't handle byref structs on x86 yet but we're yet to encounter those
+-                il.Emit(Environment.Is64BitProcess ? OpCodes.Ldarg : OpCodes.Ldarga_S, argIndex);
++                il.Emit(loadStructData, argIndex);
+                 il.Emit(OpCodes.Call,
+                     AccessTools.Method(typeof(IL2CPP),
+                         nameof(IL2CPP.il2cpp_value_box)));
+diff --git a/Il2CppInterop.Runtime/DelegateSupport.cs b/Il2CppInterop.Runtime/DelegateSupport.cs
+index 5299bef..908931e 100644
+--- a/Il2CppInterop.Runtime/DelegateSupport.cs
++++ b/Il2CppInterop.Runtime/DelegateSupport.cs
+@@ -66,7 +66,7 @@ public static class DelegateSupport
+         newType.DefineMethod("Invoke",
+             MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Public,
+             CallingConventions.HasThis,
+-            managedMethodInner.ReturnType.NativeType(),
++            managedMethodInner.ReturnType.NativeReturnType(),
+             parameterTypes).SetImplementationFlags(MethodImplAttributes.CodeTypeMask);
+ 
+         newType.DefineMethod("BeginInvoke",
+@@ -79,7 +79,7 @@ public static class DelegateSupport
+         newType.DefineMethod("EndInvoke",
+             MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Public,
+             CallingConventions.HasThis,
+-            managedMethodInner.ReturnType.NativeType(),
++            managedMethodInner.ReturnType.NativeReturnType(),
+             new[] { typeof(IAsyncResult) }).SetImplementationFlags(MethodImplAttributes.CodeTypeMask);
+ 
+         return newType.CreateType();
+@@ -114,7 +114,7 @@ public static class DelegateSupport
+     private static Delegate GenerateNativeToManagedTrampoline(Il2CppSystem.Reflection.MethodInfo nativeMethod,
+         MethodInfo managedMethod, MethodSignature signature)
+     {
+-        var returnType = managedMethod.ReturnType.NativeType();
++        var returnType = managedMethod.ReturnType.NativeReturnType();
+ 
+         var managedParameters = managedMethod.GetParameters();
+         var nativeParameters = nativeMethod.GetParameters();
+@@ -142,6 +142,17 @@ public static class DelegateSupport
+         {
+             var parameterType = managedParameters[i].ParameterType;
+ 
++            if (parameterType.IsSubclassOf(typeof(ValueType)) && TrampolineHelpers.IsStructWrapperPassedByValue(parameterType))
++            {
++                // The struct arrived as its bytes, so box a copy of them for the wrapper
++                bodyBuilder.Emit(OpCodes.Ldc_I8, Il2CppClassPointerStore.GetNativeClassPointer(parameterType).ToInt64());
++                bodyBuilder.Emit(OpCodes.Conv_I);
++                bodyBuilder.Emit(OpCodes.Ldarga, (short)(i + 1));
++                bodyBuilder.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.il2cpp_value_box))!);
++                bodyBuilder.Emit(OpCodes.Newobj, parameterType.GetConstructor(new[] { typeof(IntPtr) })!);
++                continue;
++            }
++
+             bodyBuilder.Emit(OpCodes.Ldarg, i + 1);
+             if (parameterType == typeof(string))
+             {
+@@ -167,6 +178,10 @@ public static class DelegateSupport
+         {
+             bodyBuilder.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.ManagedStringToIl2Cpp))!);
+         }
++        else if (managedMethod.ReturnType.IsSubclassOf(typeof(ValueType)) && returnType != typeof(IntPtr))
++        {
++            ClassInjector.EmitReturnStructWrapperByValue(bodyBuilder, returnType);
++        }
+         else if (!managedMethod.ReturnType.IsValueType)
+         {
+             var labelNull = bodyBuilder.DefineLabel();
+@@ -347,7 +362,7 @@ public static class DelegateSupport
+ 
+             var hashCode = new HashCode();
+ 
+-            hashCode.Add(methodInfo.ReturnType.NativeType());
++            hashCode.Add(methodInfo.ReturnType.NativeReturnType());
+             if (hasThis) hashCode.Add(methodInfo.DeclaringType.NativeType());
+             foreach (var parameterInfo in methodInfo.GetParameters())
+             {
+diff --git a/Il2CppInterop.Runtime/Injection/ClassInjector.cs b/Il2CppInterop.Runtime/Injection/ClassInjector.cs
+index 9fb5d8f..d1a72ea 100644
+--- a/Il2CppInterop.Runtime/Injection/ClassInjector.cs
++++ b/Il2CppInterop.Runtime/Injection/ClassInjector.cs
+@@ -906,7 +906,7 @@ public static unsafe partial class ClassInjector
+         }
+ 
+         body.Emit(OpCodes.Ldarg_0);
+-        body.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, monoMethod.ReturnType.NativeType(),
++        body.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, monoMethod.ReturnType.NativeReturnType(),
+             new[] { typeof(IntPtr) }.Concat(monoMethod.GetParameters().Select(it => it.ParameterType.NativeType()))
+                 .ToArray());
+ 
+@@ -914,7 +914,7 @@ public static unsafe partial class ClassInjector
+         {
+             if (monoMethod.ReturnType != typeof(void))
+             {
+-                var returnValue = body.DeclareLocal(monoMethod.ReturnType.NativeType());
++                var returnValue = body.DeclareLocal(monoMethod.ReturnType.NativeReturnType());
+                 body.Emit(OpCodes.Stloc, returnValue);
+                 body.Emit(OpCodes.Ldarg_S, (byte)4);
+                 body.Emit(OpCodes.Ldloc, returnValue);
+@@ -938,6 +938,17 @@ public static unsafe partial class ClassInjector
+                 body.Emit(OpCodes.Ldloca, returnValue);
+                 body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.il2cpp_value_box))!);
+             }
++            else if (monoMethod.ReturnType.IsSubclassOf(typeof(ValueType)) &&
++                     monoMethod.ReturnType.NativeReturnType() != typeof(IntPtr))
++            {
++                // The struct came back by value, so box it for the caller
++                var returnValue = body.DeclareLocal(monoMethod.ReturnType.NativeReturnType());
++                body.Emit(OpCodes.Stloc, returnValue);
++                body.Emit(OpCodes.Ldc_I8, Il2CppClassPointerStore.GetNativeClassPointer(monoMethod.ReturnType).ToInt64());
++                body.Emit(OpCodes.Conv_I);
++                body.Emit(OpCodes.Ldloca, returnValue);
++                body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.il2cpp_value_box))!);
++            }
+         }
+ 
+         body.Emit(OpCodes.Ret);
+@@ -980,10 +991,12 @@ public static unsafe partial class ClassInjector
+         var managedParameters = new[] { monoMethod.DeclaringType }
+             .Concat(monoMethod.GetParameters().Select(it => it.ParameterType)).ToArray();
+ 
++        var nativeReturnType = monoMethod.ReturnType.NativeReturnType();
++
+         var method = new DynamicMethod(
+             "Trampoline_" + ExtractSignature(monoMethod) + monoMethod.DeclaringType + monoMethod.Name,
+             MethodAttributes.Static | MethodAttributes.Public, CallingConventions.Standard,
+-            monoMethod.ReturnType.NativeType(), nativeParameterTypes,
++            nativeReturnType, nativeParameterTypes,
+             monoMethod.DeclaringType, true);
+ 
+         var signature = new DelegateSupport.MethodSignature(monoMethod, true);
+@@ -1007,7 +1020,8 @@ public static unsafe partial class ClassInjector
+             {
+                 body.Emit(OpCodes.Ldc_I8, Il2CppClassPointerStore.GetNativeClassPointer(parameter).ToInt64());
+                 body.Emit(OpCodes.Conv_I);
+-                body.Emit(Environment.Is64BitProcess ? OpCodes.Ldarg : OpCodes.Ldarga_S, i);
++                // A struct passed by value arrives as its bytes, so box from their address; otherwise it's already a pointer
++                body.Emit(TrampolineHelpers.IsStructWrapperPassedByValue(parameter) ? OpCodes.Ldarga : OpCodes.Ldarg, (short)i);
+                 body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.il2cpp_value_box)));
+             }
+             else
+@@ -1105,6 +1119,8 @@ public static unsafe partial class ClassInjector
+             body.Emit(OpCodes.Ldloc, managedReturnVariable);
+             if (monoMethod.ReturnType == typeof(string))
+                 body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.ManagedStringToIl2Cpp))!);
++            else if (monoMethod.ReturnType.IsSubclassOf(typeof(ValueType)) && nativeReturnType != typeof(IntPtr))
++                EmitReturnStructWrapperByValue(body, nativeReturnType);
+             else if (!monoMethod.ReturnType.IsValueType)
+                 body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.Il2CppObjectBaseToPtr))!);
+         }
+@@ -1116,6 +1132,14 @@ public static unsafe partial class ClassInjector
+         return @delegate;
+     }
+ 
++    // Replaces the struct wrapper on the stack with a copy of the struct's bytes, for returning it by value
++    internal static void EmitReturnStructWrapperByValue(ILGenerator body, Type nativeReturnType)
++    {
++        body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.Il2CppObjectBaseToPtrNotNull))!);
++        body.Emit(OpCodes.Call, typeof(IL2CPP).GetMethod(nameof(IL2CPP.il2cpp_object_unbox))!);
++        body.Emit(OpCodes.Ldobj, nativeReturnType);
++    }
++
+     private static void LogError(string message)
+     {
+         Logger.Instance.LogError("{Message}", message);
+diff --git a/Il2CppInterop.Runtime/Injection/Hook.cs b/Il2CppInterop.Runtime/Injection/Hook.cs
+index 24bb7bd..54dfa58 100644
+--- a/Il2CppInterop.Runtime/Injection/Hook.cs
++++ b/Il2CppInterop.Runtime/Injection/Hook.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Runtime.InteropServices;
+ using Il2CppInterop.Common;
+ using Microsoft.Extensions.Logging;
+@@ -35,6 +35,15 @@ namespace Il2CppInterop.Runtime.Injection
+                 return;
+             }
+ 
++            // arm64: never inline-hook a tiny forwarding shim (see FollowThunks docs).
++            var resolvedPtr = Common.XrefScans.XrefScannerLowLevel.FollowThunks(methodPtr);
++            if (resolvedPtr != methodPtr)
++            {
++                Logger.Instance.LogTrace("{MethodName}: following shim 0x{From} -> 0x{To}",
++                    TargetMethodName, methodPtr.ToInt64().ToString("X2"), resolvedPtr.ToInt64().ToString("X2"));
++                methodPtr = resolvedPtr;
++            }
++
+             Logger.Instance.LogTrace("{MethodName} found: 0x{MethodPtr}", TargetMethodName, methodPtr.ToInt64().ToString("X2"));
+ 
+             _detour = GetDetour();
+diff --git a/Il2CppInterop.Runtime/Injection/Hooks/Class_GetFieldDefaultValue_Hook.cs b/Il2CppInterop.Runtime/Injection/Hooks/Class_GetFieldDefaultValue_Hook.cs
+index a8f95e9..3b32268 100644
+--- a/Il2CppInterop.Runtime/Injection/Hooks/Class_GetFieldDefaultValue_Hook.cs
++++ b/Il2CppInterop.Runtime/Injection/Hooks/Class_GetFieldDefaultValue_Hook.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Linq;
+ using System.Runtime.InteropServices;
+ using Iced.Intel;
+@@ -209,8 +209,23 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
+             return found;
+         }
+ 
++        public override void TargetMethodNotFound()
++        {
++            if (!XrefScannerLowLevel.IsArm64)
++            {
++                base.TargetMethodNotFound();
++                return;
++            }
++
++            Logger.Instance.LogDebug("{MethodName} is not hooked on arm64: default values of injected enums won't resolve", TargetMethodName);
++        }
++
+         public override IntPtr FindTargetMethod()
+         {
++            // Everything below reads x86 code. On arm64 a wrong pick corrupts the game, so leave this optional hook out.
++            if (XrefScannerLowLevel.IsArm64)
++                return IntPtr.Zero;
++
+             // NOTE: In some cases this pointer will be MetadataCache::GetFieldDefaultValueForField due to Field::GetDefaultFieldValue being
+             // inlined but we'll treat it the same even though it doesn't receive the type parameter the RDX register
+             // doesn't get cleared so we still get the same parameters
+diff --git a/Il2CppInterop.Runtime/Injection/Hooks/GenericMethod_GetMethod_Unity6_Hook.cs b/Il2CppInterop.Runtime/Injection/Hooks/GenericMethod_GetMethod_Unity6_Hook.cs
+index b1b58f7..1a11472 100644
+--- a/Il2CppInterop.Runtime/Injection/Hooks/GenericMethod_GetMethod_Unity6_Hook.cs
++++ b/Il2CppInterop.Runtime/Injection/Hooks/GenericMethod_GetMethod_Unity6_Hook.cs
+@@ -89,8 +89,23 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
+             return Original(methodDefinition, classInst, methodInst);
+         }
+ 
++        public override void TargetMethodNotFound()
++        {
++            if (!XrefScannerLowLevel.IsArm64)
++            {
++                base.TargetMethodNotFound();
++                return;
++            }
++
++            Logger.Instance.LogDebug("{MethodName} is not hooked on arm64: generic methods of injected classes won't resolve", TargetMethodName);
++        }
++
+         public override IntPtr FindTargetMethod()
+         {
++            // Everything below relies on the call order of x86 builds. Only generic methods of injected classes need this hook.
++            if (XrefScannerLowLevel.IsArm64)
++                return IntPtr.Zero;
++
+             var getVirtualMethodAPI = InjectorHelpers.GetIl2CppExport(nameof(IL2CPP.il2cpp_object_get_virtual_method));
+             if (getVirtualMethodAPI == IntPtr.Zero) return IntPtr.Zero;
+ 
+diff --git a/Il2CppInterop.Runtime/Injection/Hooks/MetadataCache_GetTypeInfoFromTypeDefinitionIndex_Hook.cs b/Il2CppInterop.Runtime/Injection/Hooks/MetadataCache_GetTypeInfoFromTypeDefinitionIndex_Hook.cs
+index 2a74bf8..32a138b 100644
+--- a/Il2CppInterop.Runtime/Injection/Hooks/MetadataCache_GetTypeInfoFromTypeDefinitionIndex_Hook.cs
++++ b/Il2CppInterop.Runtime/Injection/Hooks/MetadataCache_GetTypeInfoFromTypeDefinitionIndex_Hook.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Linq;
+ using System.Runtime.InteropServices;
+ using Il2CppInterop.Common;
+@@ -16,9 +16,10 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
+         public override MethodDelegate GetDetour() => Hook;
+ 
+         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+-        internal delegate Il2CppClass* MethodDelegate(int index);
++        internal delegate Il2CppClass* MethodDelegate(nint index);
+ 
+-        private Il2CppClass* Hook(int index)
++        // Pointer-sized: since metadata v29 the hooked function can be GetTypeInfoFromHandle, which takes a pointer.
++        private Il2CppClass* Hook(nint index)
+         {
+             if (InjectorHelpers.s_InjectedClasses.TryGetValue(index, out IntPtr classPtr))
+                 return (Il2CppClass*)classPtr;
+@@ -138,8 +139,24 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
+             return getTypeInfoFromTypeDefinitionIndex;
+         }
+ 
++        /// <summary>
++        /// arm64: Image::GetType(image, index) makes exactly two calls, GetAssemblyTypeHandle(image, index) and then
++        /// GetTypeInfoFromHandle(handle) as a tail call. The second one is where the token of an injected class arrives.
++        /// </summary>
++        private static IntPtr FindGetTypeInfoFromHandleArm64()
++        {
++            var imageGetType = XrefScannerLowLevel.FollowThunks(InjectorHelpers.GetIl2CppExport(nameof(IL2CPP.il2cpp_image_get_class)));
++            var calls = XrefScannerLowLevel.CallsUntilReturnOrTailCall(imageGetType).ToArray();
++            Logger.Instance.LogTrace("Image::GetType: 0x{ImageGetTypeAddress}, calls: {Calls}", imageGetType.ToInt64().ToString("X2"), calls.Length);
++
++            return calls.Length == 2 ? XrefScannerLowLevel.FollowThunks(calls[1]) : IntPtr.Zero;
++        }
++
+         public override IntPtr FindTargetMethod()
+         {
++            if (XrefScannerLowLevel.IsArm64)
++                return FindGetTypeInfoFromHandleArm64();
++
+             return FindGetTypeInfoFromTypeDefinitionIndex();
+         }
+     }
+diff --git a/Il2CppInterop.Runtime/Injection/InjectorHelpers.cs b/Il2CppInterop.Runtime/Injection/InjectorHelpers.cs
+index 493c7af..45a1b00 100644
+--- a/Il2CppInterop.Runtime/Injection/InjectorHelpers.cs
++++ b/Il2CppInterop.Runtime/Injection/InjectorHelpers.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Collections.Concurrent;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+@@ -27,11 +27,12 @@ namespace Il2CppInterop.Runtime.Injection
+         internal static Assembly Il2CppMscorlib = typeof(Il2CppSystem.Type).Assembly;
+         internal static INativeAssemblyStruct InjectedAssembly;
+         internal static INativeImageStruct InjectedImage;
++        /// <summary> Null on macOS, where .NET lists only the main executable. Only the x86 signature scans need it. </summary>
+         internal static ProcessModule Il2CppModule = Process.GetCurrentProcess()
+             .Modules.OfType<ProcessModule>()
+-            .Single((x) => x.ModuleName is "GameAssembly.dll" or "GameAssembly.dylib" or "GameAssembly.so" or "UserAssembly.dll" || string.Equals(x.ModuleName, "GameAssembly.dll", StringComparison.OrdinalIgnoreCase));
++            .SingleOrDefault((x) => x.ModuleName is "GameAssembly.dll" or "GameAssembly.dylib" or "GameAssembly.so" or "UserAssembly.dll" || string.Equals(x.ModuleName, "GameAssembly.dll", StringComparison.OrdinalIgnoreCase));
+ 
+-        internal static IntPtr Il2CppHandle = NativeLibrary.Load("GameAssembly", typeof(InjectorHelpers).Assembly, null);
++        internal static IntPtr Il2CppHandle = LoadGameAssembly();
+ 
+         internal static readonly Dictionary<Type, OpCode> StIndOpcodes = new()
+         {
+@@ -48,6 +49,29 @@ namespace Il2CppInterop.Runtime.Injection
+             [typeof(double)] = OpCodes.Stind_R8
+         };
+ 
++        private static IntPtr LoadGameAssembly()
++        {
++            // On macOS the library sits inside the app bundle, where a search by name doesn't look. The game has loaded it
++            // by now, so take the path of the loaded image.
++            if (OperatingSystem.IsMacOS())
++            {
++                for (uint i = 0; i < _dyld_image_count(); i++)
++                {
++                    var path = Marshal.PtrToStringUTF8(_dyld_get_image_name(i));
++                    if (path != null && path.EndsWith("/GameAssembly.dylib", StringComparison.Ordinal))
++                        return NativeLibrary.Load(path);
++                }
++            }
++
++            return NativeLibrary.Load("GameAssembly", typeof(InjectorHelpers).Assembly, null);
++        }
++
++        [DllImport("/usr/lib/libSystem.dylib")]
++        private static extern uint _dyld_image_count();
++
++        [DllImport("/usr/lib/libSystem.dylib")]
++        private static extern IntPtr _dyld_get_image_name(uint index);
++
+         private static void CreateInjectedAssembly()
+         {
+             InjectedAssembly = UnityVersionHandler.NewAssembly();
+@@ -107,7 +131,7 @@ namespace Il2CppInterop.Runtime.Injection
+         {
+             if (!TryGetIl2CppExport(name, out var address))
+             {
+-                throw new NotSupportedException($"Couldn't find {name} in {Il2CppModule.ModuleName}'s exports");
++                throw new NotSupportedException($"Couldn't find {name} in {Il2CppModule?.ModuleName ?? "GameAssembly"}'s exports");
+             }
+ 
+             return address;
+@@ -189,7 +213,7 @@ namespace Il2CppInterop.Runtime.Injection
+                     return classInit;
+                 }
+ 
+-                Logger.Instance.LogTrace("GameAssembly.dll: 0x{Il2CppModuleAddress}", Il2CppModule.BaseAddress.ToInt64().ToString("X2"));
++                Logger.Instance.LogTrace("GameAssembly.dll: 0x{Il2CppModuleAddress}", (Il2CppModule?.BaseAddress ?? Il2CppHandle).ToInt64().ToString("X2"));
+                 throw new NotSupportedException("Failed to use signature for Class::Init and a substitute cannot be found, please create an issue and report your unity version & game");
+             }
+             nint pClassInit = s_ClassInitSignatures
+diff --git a/Il2CppInterop.Runtime/Injection/TrampolineHelpers.cs b/Il2CppInterop.Runtime/Injection/TrampolineHelpers.cs
+index e2526e8..ddc7004 100644
+--- a/Il2CppInterop.Runtime/Injection/TrampolineHelpers.cs
++++ b/Il2CppInterop.Runtime/Injection/TrampolineHelpers.cs
+@@ -2,6 +2,7 @@ using System;
+ using System.Collections.Generic;
+ using System.Reflection;
+ using System.Reflection.Emit;
++using System.Runtime.InteropServices;
+ using Il2CppInterop.Runtime.InteropTypes;
+ 
+ namespace Il2CppInterop.Runtime.Injection;
+@@ -12,8 +13,25 @@ internal static class TrampolineHelpers
+     private static ModuleBuilder _fixedStructModuleBuilder;
+     private static readonly Dictionary<int, Type> _fixedStructCache = new();
+ 
++    private static readonly Type[] _precompiledFixedStructs =
++    {
++        typeof(FixedSizeStructs.Size1), typeof(FixedSizeStructs.Size2), typeof(FixedSizeStructs.Size3),
++        typeof(FixedSizeStructs.Size4), typeof(FixedSizeStructs.Size5), typeof(FixedSizeStructs.Size6),
++        typeof(FixedSizeStructs.Size7), typeof(FixedSizeStructs.Size8), typeof(FixedSizeStructs.Size9),
++        typeof(FixedSizeStructs.Size10), typeof(FixedSizeStructs.Size11), typeof(FixedSizeStructs.Size12),
++        typeof(FixedSizeStructs.Size13), typeof(FixedSizeStructs.Size14), typeof(FixedSizeStructs.Size15),
++        typeof(FixedSizeStructs.Size16),
++    };
++
+     private static Type GetFixedSizeStructType(int size)
+     {
++        // Harmony builds the trampoline's delegate type in a separate in-memory assembly, which can only reference
++        // these types by assembly name. That works for this assembly but not for a run-only dynamic one
++        if (size >= 1 && size <= _precompiledFixedStructs.Length)
++        {
++            return _precompiledFixedStructs[size - 1];
++        }
++
+         if (_fixedStructCache.TryGetValue(size, out var result))
+         {
+             return result;
+@@ -28,6 +46,47 @@ internal static class TrampolineHelpers
+         return _fixedStructCache[size] = type;
+     }
+ 
++    internal static bool IsArm64 => RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
++
++    // AAPCS64 passes composites of up to 16 bytes in registers and copies larger ones to memory, passing a pointer
++    private const int Arm64MaxRegisterStructSize = 16;
++
++    internal static int GetValueTypeSize(Type managedType)
++    {
++        uint align = 0;
++        return IL2CPP.il2cpp_class_value_size(Il2CppClassPointerStore.GetNativeClassPointer(managedType), ref align);
++    }
++
++    /// <summary>
++    /// Whether native code passes a by-value struct wrapper (a subclass of Il2CppSystem.ValueType) as the struct's bytes,
++    /// rather than as a pointer to them
++    /// </summary>
++    internal static bool IsStructWrapperPassedByValue(Type managedType)
++    {
++        // x86 passes structs on the stack
++        if (!Environment.Is64BitProcess)
++            return true;
++
++        if (IsArm64)
++            return GetValueTypeSize(managedType) <= Arm64MaxRegisterStructSize;
++
++        // Win64 passes structs that aren't 1, 2, 4 or 8 bytes by reference, and IL2CPP's struct wrappers are treated that way
++        return false;
++    }
++
++    /// <summary>
++    /// The type native code returns for a managed return type. On ARM64 a struct wrapper is returned as its bytes:
++    /// up to 16 bytes come back in x0/x1, and larger ones go through the buffer the caller passes in x8, which CoreCLR
++    /// fills in itself when the method's return type is a struct of that size
++    /// </summary>
++    internal static Type NativeReturnType(this Type managedType)
++    {
++        if (IsArm64 && managedType.IsSubclassOf(typeof(Il2CppSystem.ValueType)))
++            return GetFixedSizeStructType(GetValueTypeSize(managedType));
++
++        return managedType.NativeType();
++    }
++
+     internal static Type NativeType(this Type managedType)
+     {
+         if (managedType.IsByRef)
+@@ -45,12 +104,10 @@ internal static class TrampolineHelpers
+                 return typeof(IntPtr*);
+             }
+         }
+-        else if (managedType.IsSubclassOf(typeof(Il2CppSystem.ValueType)) && !Environment.Is64BitProcess)
++        else if (managedType.IsSubclassOf(typeof(Il2CppSystem.ValueType)) && IsStructWrapperPassedByValue(managedType))
+         {
+-            // Struct that's passed on the stack => handle as general struct
+-            uint align = 0;
+-            var fixedSize = IL2CPP.il2cpp_class_value_size(Il2CppClassPointerStore.GetNativeClassPointer(managedType), ref align);
+-            return GetFixedSizeStructType(fixedSize);
++            // Struct that's passed on the stack or in registers => handle as general struct
++            return GetFixedSizeStructType(GetValueTypeSize(managedType));
+         }
+         else if (managedType == typeof(string) || managedType.IsSubclassOf(typeof(Il2CppObjectBase))) // General reference type
+         {
+@@ -65,3 +122,27 @@ internal static class TrampolineHelpers
+         return managedType;
+     }
+ }
++
++/// <summary>
++/// Opaque structs of a given size, used by generated trampolines to receive and return IL2CPP structs by value.
++/// Not meant to be used directly
++/// </summary>
++public static class FixedSizeStructs
++{
++    [StructLayout(LayoutKind.Sequential, Size = 1)] public struct Size1 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 2)] public struct Size2 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 3)] public struct Size3 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 4)] public struct Size4 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 5)] public struct Size5 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 6)] public struct Size6 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 7)] public struct Size7 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 8)] public struct Size8 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 9)] public struct Size9 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 10)] public struct Size10 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 11)] public struct Size11 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 12)] public struct Size12 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 13)] public struct Size13 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 14)] public struct Size14 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 15)] public struct Size15 { private byte _; }
++    [StructLayout(LayoutKind.Sequential, Size = 16)] public struct Size16 { private byte _; }
++}
+diff --git a/Il2CppInterop.Runtime/MemoryUtils.cs b/Il2CppInterop.Runtime/MemoryUtils.cs
+index 9fd2abd..4f17726 100644
+--- a/Il2CppInterop.Runtime/MemoryUtils.cs
++++ b/Il2CppInterop.Runtime/MemoryUtils.cs
+@@ -2,6 +2,7 @@ using System;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+ using System.Linq;
++using System.Runtime.InteropServices;
+ using System.Runtime.Versioning;
+ using Il2CppInterop.Common.XrefScans;
+ using TerraFX.Interop.Windows;
+@@ -12,6 +13,10 @@ internal class MemoryUtils
+ {
+     public static unsafe nint FindSignatureInModule(ProcessModule module, SignatureDefinition sigDef)
+     {
++        // The signatures are x86 machine code, so they can't match anything in an arm64 build of the game.
++        if (module == null || RuntimeInformation.ProcessArchitecture is not (Architecture.X86 or Architecture.X64))
++            return 0;
++
+         // On newer Unity (6000.x) the loaded GameAssembly maps some pages PAGE_NOACCESS / guard pages; the raw
+         // linear byte walk in FindSignatureInBlock dereferences them and throws a fatal AccessViolationException.
+         // Use VirtualQuery to enumerate the module's regions and scan only the readable committed ones, skipping
+diff --git a/global.json b/global.json
+index 3fea262..8eb62be 100644
+--- a/global.json
++++ b/global.json
+@@ -1,6 +1,6 @@
+ {
+   "sdk": {
+     "version": "8.0.0",
+-    "rollForward": "latestFeature"
++    "rollForward": "latestMajor"
+   }
+ }

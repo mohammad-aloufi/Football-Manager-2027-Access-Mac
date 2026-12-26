@@ -21,6 +21,8 @@ public class HostPlugin : BasePlugin
 {
     public override void Load()
     {
+        // On a Mac the app checks this before it starts the game (mac/prepare).
+        if (OperatingSystem.IsMacOS()) { InitializeValidatedGame(); return; }
         var result = NativeBuildGuard.Validate(BepInEx.Paths.GameRootPath,
             System.IO.Path.Combine(BepInEx.Paths.PluginPath, "FM27Access", "native-build.json"));
         if (!result.Supported)
@@ -77,7 +79,8 @@ public class HostPlugin : BasePlugin
         // browser/companion app rather than the game window.
         UnityEngine.Application.runInBackground = true;
 
-        CompanionLauncher.Launch();
+        // On a Mac the mod's window is open already, because it started the game (mac/Window.swift).
+        if (!OperatingSystem.IsMacOS()) CompanionLauncher.Launch();
 
         // Load and mount the reloadable core. Everything below the host lives here.
         CoreHost.MountInitial(bridge);

@@ -191,7 +191,7 @@ internal static class AccessibilityServer
                 var request = reader.Read();
                 if (request == null) { TraceRequest(trace, "connection closed"); break; }
                 string path = request.Target.Split('?')[0];
-                bool persistent = request.Persistent && index < 255 && path is not "/events" and not "/reload";
+                bool persistent = request.Persistent && index < 255 && path is not "/events" and not "/said" and not "/reload";
                 var response = new HttpResponseWriter(client.GetStream(), persistent, request.Method == "HEAD");
                 keepOpen = HandleRequest(client, request, response, ref requestLabel, trace);
                 TraceRequest(trace,keepOpen?"stream handed off":"response written",requestLabel);
@@ -249,7 +249,7 @@ internal static class AccessibilityServer
         // unregistered user-supplied path. Slow/error logs must distinguish a
         // real handler from an idle preconnection or a failed socket write.
         requestLabel = (method is "GET" or "POST" or "HEAD" ? method : "other method") + " "
-            + (path is "/" or "/events" or "/sound" || Routes.ContainsKey(path) ? path : "unregistered route");
+            + (path is "/" or "/events" or "/said" or "/sound" || Routes.ContainsKey(path) ? path : "unregistered route");
         TraceRequest(trace,"handling",requestLabel);
         if(!RuntimeSurface.Authorize(lines,path))
         {
@@ -292,6 +292,15 @@ internal static class AccessibilityServer
                 return false; // socket closes -> EventSource sees the stream drop -> reconnects in ~1s
             }
             var t = new Thread(() => { try { SseStreamer.Stream(client, () => _running); } finally { ForgetClient(client); } }) { IsBackground = true, Name = "FM27AccessSSE" };
+            t.Start();
+            return true;
+        }
+
+        // /said keeps its socket open as well. It sends what the mod says by itself to a page that has to
+        // say it, and needs neither the game nor its main thread, so it answers while the game still loads.
+        if (path == "/said" && method == "GET")
+        {
+            var t = new Thread(() => { try { SpokenLines.Current.Stream(stream, () => _running); } finally { client.Close(); ForgetClient(client); } }) { IsBackground = true, Name = "FM27AccessSaid" };
             t.Start();
             return true;
         }
@@ -694,6 +703,7 @@ internal static class AccessibilityServer
         // doubles as the "already rendered, skip the streamed phase" signal.
         var (sections, title, token, fastBody, fastShape) = MainThreadDispatcher.Invoke(() =>
         {
+            if (noteShape) SseStreamer.LateText.Stop();
             if (InteractivePanels.IsCoveringForegroundLoading()) throw new ForegroundOpeningException();
             language = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage);
             // An open cascading context menu (the squad Actions menu) is a floating element outside the
@@ -1023,6 +1033,7 @@ internal static class AccessibilityServer
                         || prior.Pointer != view.Panel.Pointer).Any())) throw new ForegroundOpeningException();
             if (language != DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage))
                 throw new InvalidOperationException("The game language changed while this screen was loading.");
+            ReadLateRows(sections, watch: noteShape);
             // Consolidations that need the rows a streamed table only has once the load above has
             // run: the walk can mark what belongs together, but not join it.
             foreach (var (panel, _, _, _, items) in sections)
@@ -1048,6 +1059,31 @@ internal static class AccessibilityServer
         Log.Debug($"[ComposeTiming] complete={composeTiming.ElapsedMilliseconds}ms");
 #endif
         return (streamedBody, title, token, streamedShape, language);
+    }
+
+    // The game can fill a cell after its row was read, for example the name of a staff job. The shape
+    // noted with the page has that text already, so nothing would bring it to the page later. Read
+    // such rows again in the dispatch that renders the page, and watch the cells that are still blank.
+    private static void ReadLateRows(
+        List<(object Panel, string Title, bool IsTitleBar, bool IsOverlay, List<ScreenWalker.RenderItem> Items)> sections, bool watch)
+    {
+        var read = new List<(Contexts.TableContext Table, List<Contexts.TableRow> Rows)>();
+        foreach (var (panel, _, _, _, items) in sections)
+            foreach (var table in items.OfType<ScreenWalker.TableItem>())
+            {
+                if (table.Context == null || table.Rows == null) continue;
+                var late = table.Context.LateRows(table.Rows);
+                if (late.Count > 0)
+                {
+                    ActivateProfileFor(panel);
+                    foreach (int i in late)
+                        table.Rows[i] = table.Context.ReadRow(table.Rows[i].DataIndex) ?? table.Rows[i];
+                    Log.Info($"[Table] {late.Count} row(s) got a text after they were read; read them again");
+                }
+                // A copy, because the consolidations after this join the rows of split tables.
+                read.Add((table.Context, table.Rows.ToList()));
+            }
+        if (watch) SseStreamer.LateText.Start(() => read.Any(table => table.Table.LateRows(table.Rows).Count > 0));
     }
 
     // The Match Controller toggle lives in the score bug at the top of the page, but the transport

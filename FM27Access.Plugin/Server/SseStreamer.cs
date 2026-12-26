@@ -94,6 +94,10 @@ internal static class SseStreamer
         if (shape != null) _composed = new ComposedShape(shape, Environment.TickCount64, hasMarker);
     }
 
+    // The settle window counts from the change of screen and can be over before a slow page is there.
+    // The table cells that were blank on the page are watched from the page on. Main thread only.
+    internal static readonly Contexts.LateTextWatch LateText = new(() => Environment.TickCount64);
+
     // Count of companion /body composes currently running (BuildBody brackets them). The settle tick
     // races the client's own refresh: a tick can see the changed shape a few hundred ms before the
     // compose finishes and notes it, and would emit a restructure that only re-delivers what the
@@ -432,6 +436,7 @@ internal static class SseStreamer
                 var lobbySearch = lastLobbySearch;
                 var draftChoices = lastDraftChoices;
                 var tacticWizardAction = lastTacticWizardAction;
+                bool lateText = false;
                 var outKind = lastGeomKind;
                 bool inReplay = false;
                 var cueControl = CueControl.None;
@@ -522,6 +527,7 @@ internal static class SseStreamer
                                         lobbySearch = OnlineLobbySurface.ReadSearchState(set);
                                         draftChoices = ShuffleDraftSurface.ReadChoiceState(set);
                                         tacticWizardAction = ScreenWalker.ReadTacticWizardAction(set);
+                                        lateText = t == lastToken && LateText.ReadAgain(t);
                                         loading = SetHasLoadingScreen(set) || SetHasSelfUpdatingPanel(set);
                                         // Pay for the shape walk while watching for settle, or for the whole
                                         // time a loading screen is up (its content builds long after the 3s
@@ -1034,11 +1040,12 @@ internal static class SseStreamer
 
                     // Follow these late native changes without observing the
                     // whole screen outside the ordinary settle window.
-                    if (!sent && (searchChanged || newDraftChoices || tacticWizardChanged))
+                    if (!sent && (searchChanged || newDraftChoices || tacticWizardChanged || lateText))
                     {
                         WriteSse(stream, "event: restructure\ndata: 1\n\n");
                         EventLog.Record("restructure", searchChanged ? "online lobby search"
-                            : newDraftChoices ? "draft picks ready" : "tactic wizard action");
+                            : newDraftChoices ? "draft picks ready"
+                            : tacticWizardChanged ? "tactic wizard action" : "late table text");
                         lastSnapshot = snapshot;
                         sent = true;
                     }

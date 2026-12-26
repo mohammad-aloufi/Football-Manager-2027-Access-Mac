@@ -1,0 +1,222 @@
+// Tests the mod's window for the Mac (mac/Window.swift), off screen and with a pretend game. window.sh builds and runs them.
+import Cocoa
+import Network
+import WebKit
+
+struct Failed: Error { let why: String }
+func same<T: Equatable>(_ got: T, _ want: T, _ what: String) throws { if got != want { throw Failed(why: "\(what): expected \(want), got \(got)") } }
+@MainActor func until(_ what: String, _ ready: () async -> Bool) async throws {
+  let end = Date().addingTimeInterval(8); while Date() < end { if await ready() { return }; await rest(10) }; throw Failed(why: "never happened: \(what)")
+}
+func rest(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+
+// The pretend game: its page, its process number, and what was asked of it. Only this Mac can reach it.
+@MainActor final class Game {
+  var asked: [String] = [], pid = getpid(), page = "<title>Staff</title><p>Hello</p>", files: [String: Data] = [:], events: NWConnection?; let listener: NWListener
+  init(_ port: UInt16) {
+    let p = NWParameters.tcp; p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!); p.allowLocalEndpointReuse = true
+    listener = try! NWListener(using: p)
+    listener.newConnectionHandler = { c in MainActor.assumeIsolated { c.start(queue: .main); self.answer(c) } }; listener.start(queue: .main)
+  }
+  func answer(_ c: NWConnection) {
+    c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in MainActor.assumeIsolated {
+      let line = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " "); guard line.count > 1 else { c.cancel(); return }
+      let path = String(line[1]), body = self.files[path] ?? Data((path == "/health" ? "{\"protocol\":1,\"pid\":\(self.pid)}" : self.page).utf8); self.asked.append(path)
+      if path == "/events" { self.events = c; c.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n".utf8), completion: .idempotent); return }
+      c.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: \(path == "/" ? "text/html; charset=utf-8" : "application/json")\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body, completion: .contentProcessed { _ in c.cancel() })
+    } }
+  }
+  // What the game sends by itself, as during a match.
+  func send(_ event: String, _ data: String) { events!.send(content: Data("event: \(event)\ndata: \(data)\n\n".utf8), completion: .idempotent) }
+}
+
+// A port nobody uses.
+func freePort() -> UInt16 {
+  let s = socket(AF_INET, SOCK_STREAM, 0); var a = sockaddr_in(), n = socklen_t(MemoryLayout<sockaddr_in>.size); defer { close(s) }
+  a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
+  return withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, n); getsockname(s, $0, &n) } ; return UInt16(bigEndian: $0.pointee.sin_port) }
+}
+
+// An app as macOS reports it when it comes to the front.
+final class Other: NSRunningApplication, @unchecked Sendable { let pid: pid_t, id: String?; init(_ pid: pid_t, _ id: String?) { self.pid = pid; self.id = id; super.init() }; override var processIdentifier: pid_t { pid }; override var bundleIdentifier: String? { id } }
+// A process that nobody has seen before.
+func process() throws -> Process { let p = Process(); p.executableURL = URL(filePath: "/bin/sleep"); p.arguments = ["60"]; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try p.run(); return p }
+
+@MainActor final class Scene {
+  let port: UInt16, apps = NotificationCenter(); var it: Companion!, game: Game?, fronts = 0, quits = 0, starts = 0, pages: [String] = [], problems: [Problem] = [], held: Bool, tell: ((String) -> Void)?
+  // The start does what mac/Setup.swift does: it comes back when the game's page is there, or throws what is in the way. The player presses the buttons in answers.
+  init(held: Bool = false, fails: [Problem] = [], answers: [String] = [], page: String? = nil, up: Bool = true) {
+    port = freePort(); self.held = held; var fails = fails, answers = answers
+    it = Companion(address: URL(string: "http://127.0.0.1:\(port)/")!) { say throws(Problem) in
+      self.starts += 1; self.tell = say; say("Football Manager is starting."); while self.held { await rest(20) }
+      if !fails.isEmpty { throw fails.removeFirst() }
+    }
+    if up { game = Game(port) }; if let page { game!.page = page }
+    it.apps = apps; it.front = { self.fronts += 1 }; it.quit = { self.quits += 1 }; it.open = { self.pages.append($0.absoluteString) }; it.ask = { self.problems.append($0); return answers.isEmpty ? "Quit" : answers.removeFirst() }
+  }
+  func js(_ t: String) async -> String { "\((try? await it.web.callAsyncJavaScript(t, contentWorld: .page)) ?? "")" }
+  func comesUp(_ pid: pid_t, _ id: String? = nil) { apps.post(name: NSWorkspace.didActivateApplicationNotification, object: nil, userInfo: [NSWorkspace.applicationUserInfoKey: Other(pid, id)]) }
+  func opened() async throws { it.begin(); try await until("the game's page") { await js("return document.title") == "Staff" } }
+  // Open, but see-through and off the screen. macOS is made to say that it is covered, as it does behind the game.
+  func cover() async {
+    let w = it.window, covered: @convention(block) (AnyObject) -> UInt = { _ in 0 }; w.alphaValue = 0; w.setFrameOrigin(NSPoint(x: -9000, y: -9000)); w.orderBack(nil)
+    method_setImplementation(class_getInstanceMethod(NSWindow.self, #selector(getter: NSWindow.occlusionState))!, imp_implementationWithBlock(covered)); NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: w); await rest(300)
+  }
+  func press(_ c: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) async {
+    let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: it.window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!
+    if flags.isDisjoint(with: [.command, .control]) || !it.window.performKeyEquivalent(with: e) { it.window.firstResponder?.keyDown(with: e) }; await rest(80)
+  }
+}
+
+// The real page with the real sounds, which the project file gives their names.
+let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+func text(_ path: String) -> String { try! String(contentsOf: repo.appending(path: path), encoding: .utf8) }
+@MainActor func match() async throws -> Scene {
+  let scripts = ["idiomorph.min", "app", "mac"].map { "<script>" + text("FM27Access.Plugin/Server/\($0).js").replacingOccurrences(of: "</script", with: "<\\/script") + "</script>" }
+  let s = Scene(page: "<!doctype html><title>Staff</title><p id=fmlive></p><div id=fmroot><p>Hello</p></div><script>var FMTOKEN = 'match';</script>" + scripts.joined()), game = s.game!
+  for m in text("FM27Access.Plugin/FM27Access.Plugin.csproj").matches(of: #/FM27Access\.Sounds\\(.+?\.wav)" LogicalName="FM27Access\.Plugin\.Sounds\.(\w+)\.wav/#) { game.files["/sound?name=\(m.2)"] = try Data(contentsOf: repo.appending(path: "FM27Access.Sounds/\(m.1)")) }
+  game.files["/soundsettings"] = Data("{\"wingdrones\":true,\"pressureon\":true}".utf8); game.files["/body?c=1"] = Data("<p>Hello</p>".utf8); game.files["/said"] = Data()
+  try await s.opened(); try await until("the page listens") { game.events != nil }
+  try await until("all sounds are read") { await s.js("return Object.keys(FM.audio.buffers).length") == "23" }; try same(game.asked.contains("/clientlog"), false, "the page complained"); await s.cover()
+  // Measured just before the loudspeakers, which get nothing.
+  _ = await s.js("const a = FM.audio, c = a.ctx, out = c.createGain(), sides = c.createChannelSplitter(2); out.gain.value = 0; out.connect(c.destination); a.master.disconnect(); a.master.connect(sides); window.meters = [0, 1].map(i => { const m = c.createAnalyser(); m.fftSize = 8192; sides.connect(m, i); m.connect(out); return m; })")
+  return s
+}
+extension Scene {
+  // How loud it is on the left and on the right.
+  func loud() async -> [Double] { await js("return meters.map(m => { const d = new Float32Array(m.fftSize); m.getFloatTimeDomainData(d); return Math.sqrt(d.reduce((a, x) => a + x * x, 0) / d.length); }).join(' ')").split(separator: " ").map { Double($0)! } }
+}
+
+@MainActor let tests: [(String, () async throws -> Void)] = [
+  ("says that the game is starting, then shows its page and comes to the front", {
+    let s = Scene(held: true); s.it.begin()
+    try await until("a word about the start") { await s.js("return document.body.innerText").contains("Football Manager is starting") }
+    try same([s.fronts, s.game!.asked.count], [1, 0], "to the front, asked of the game before it is up"); try same(s.it.window.title, "FM27 Access", "title before that"); s.held = false
+    try await until("the game's page") { await s.js("return document.body.innerText") == "Hello" }
+    try await until("to the front again") { s.fronts == 2 }; try same(s.it.window.title, "Staff", "title"); try same(s.it.window.firstResponder === s.it.web, true, "the page has the keys")
+    _ = await s.js("document.title = 'Portal'"); try await until("the new title") { s.it.window.title == "Portal" }
+    s.it.web.reload(); try await until("loaded again") { s.game!.asked.filter { $0 == "/" }.count == 2 && s.it.window.title == "Staff" }; await rest(200); try same([s.fronts, s.problems.count, s.quits], [2, 0, 0], "to the front, problems, closed after a reload")
+  }),
+  // macOS brings the game forward when its window opens, and again about half a second later, when that fills the screen.
+  ("comes forward when the game has filled the screen, if that is after its page", {
+    let s = Scene(), game = try process(); defer { game.terminate() }; s.game!.pid = game.processIdentifier; try await s.opened(); try await until("to the front") { s.fronts == 2 }
+    s.comesUp(getpid()); await rest(1300); try same(s.fronts, 2, "to the front when another app came up")
+    s.comesUp(game.processIdentifier); await rest(600); s.comesUp(game.processIdentifier); await rest(600); try same(s.fronts, 2, "to the front while the game still opens"); try await until("to the front after that") { s.fronts == 3 }
+    await rest(4500); s.comesUp(game.processIdentifier); await rest(1300); try same(s.fronts, 3, "to the front when the player goes to the game later")
+  }),
+  ("comes forward once when the game has filled the screen before its page is ready, or was open already", {
+    let s = Scene(held: true), game = try process(); defer { game.terminate() }; s.game!.pid = game.processIdentifier; s.it.begin(); s.comesUp(game.processIdentifier); await rest(1300); try same(s.fronts, 1, "to the front before the page"); s.held = false
+    try await until("to the front with the page") { s.fronts == 2 }; await rest(4000); s.comesUp(game.processIdentifier); await rest(1300); try same(s.fronts, 2, "to the front when the player goes to the game later")
+    let open = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")[0].processIdentifier, t = Scene(); t.game!.pid = open; try await t.opened(); try await until("to the front") { t.fronts == 2 }
+    t.comesUp(open); await rest(1300); try same(t.fronts, 2, "to the front when the player goes to a game that was open before")
+  }),
+  // macOS leaves the game's screen when the mod comes forward. With the real game Finder then put itself in front, half a second or a second and a half later, and nobody had pressed a key.
+  ("comes back when Finder takes its place right after it came forward, but only once", {
+    let s = Scene(held: true), game = try process(), finder = "com.apple.finder"; defer { game.terminate() }; s.game!.pid = game.processIdentifier; s.it.begin(); s.comesUp(2, finder); await rest(700); try same(s.fronts, 1, "to the front when the player goes to Finder before the game is there"); s.held = false
+    try await until("to the front with the page") { s.fronts == 2 }; s.comesUp(3, "com.apple.TextEdit"); await rest(700); try same(s.fronts, 2, "to the front when another app came up")
+    s.comesUp(2, finder); try await until("back in front") { s.fronts == 3 }; s.comesUp(2, finder); await rest(700); try same(s.fronts, 3, "to the front when Finder comes up once more")
+    s.comesUp(game.processIdentifier); try await until("to the front when the game has filled the screen") { s.fronts == 4 }; await rest(1500); s.comesUp(2, finder); try await until("back in front after that too") { s.fronts == 5 }
+  }),
+  ("leaves the player in Finder later", {
+    let s = Scene(); try await s.opened(); try await until("to the front") { s.fronts == 2 }; await rest(3500); s.comesUp(2, "com.apple.finder"); await rest(700); try same(s.fronts, 2, "to the front")
+  }),
+  ("tells what goes on before the game is there, and VoiceOver says it", {
+    let s = Scene(held: true); s.it.web.configuration.userContentController.addUserScript(WKUserScript(source: "window.said = []; document.ariaNotify = t => said.push(t)", injectionTime: .atDocumentStart, forMainFrameOnly: true)); s.it.begin(); try await until("the first word") { await s.js("return document.body.innerText").contains("Football Manager is starting.") }
+    try await until("said") { await s.js("return said.join()") == "Football Manager is starting." }; s.tell!("Getting the mod ready."); try await until("the next word") { await s.js("return document.body.innerText").contains("Getting the mod ready.") }
+    try await until("said") { await s.js("return said.join()") == "Football Manager is starting.,Getting the mod ready." }; try same(await s.js("return document.body.innerText.includes('Football Manager is starting')"), "0", "the first word is still there")
+  }),
+  ("a start that fails is told, and the app closes", {
+    let p = Problem(title: "The game is not here", text: "Install it."), s = Scene(fails: [p]); s.it.begin(); try await until("closed") { s.quits == 1 }; await rest(200); try same(s.problems, [p], "told")
+    try same([s.starts, s.pages.count, s.game!.asked.count], [1, 0, 0], "starts, pages opened, asked of the game"); try same(p.buttons, ["Quit"], "buttons")
+  }),
+  ("goes on when the player has put it right, as often as it takes", {
+    let p = Problem(title: "Steam wasn't open", text: "Sign in.", button: "Start Game"), s = Scene(fails: [p, p], answers: ["Start Game", "Start Game"]); try same(p.buttons, ["Start Game", "Quit"], "buttons"); try await s.opened()
+    try same([s.starts, s.problems.count, s.quits], [3, 2, 0], "starts, times told, closed")
+  }),
+  ("a button for a page opens it, and the app closes", {
+    let p = Problem(title: "It closed", text: "Tell us.", button: "Report a Problem", opens: URL(string: "https://example.org/new")), s = Scene(fails: [p, p], answers: ["Report a Problem"]); s.it.begin(); try await until("closed") { s.quits == 1 }
+    try same(s.pages, ["https://example.org/new"], "pages opened"); await rest(200); try same(s.starts, 1, "starts"); let t = Scene(fails: [p]); t.it.begin(); try await until("closed") { t.quits == 1 }; try same(t.pages, [], "pages opened by Quit")
+  }),
+  ("the Help menu leads to the commands, the report and the logs", {
+    let s = Scene(), help = s.it.menu().items.last!.submenu!; try same(help.title, "Help", "last menu"); try same(help.items.map(\.title), ["How to Play and All Commands", "Report a Problem…", "Show Log Files"], "help")
+    s.it.report = { URL(string: "https://example.org/report")! }; s.it.logs = { URL(filePath: "/tmp/logs") }; for i in help.items { try same(NSApp.sendAction(i.action!, to: i.target, from: i), true, i.title) }
+    try same(s.pages, [Setup.site + "#how-to-play", "https://example.org/report", "file:///tmp/logs"], "opened")
+  }),
+  ("a page that does not answer at first is asked again", {
+    let s = Scene(held: true, up: false), says = { await s.js("return document.body.innerText").contains("Football Manager is starting") }; s.it.begin(); try await until("a word about the start") { await says() }
+    s.held = false; await rest(700); try same(await says(), true, "still says that the game is starting"); s.game = Game(s.port)
+    try await until("the game's page") { await s.js("return document.title") == "Staff" }
+  }),
+  ("closes with the game", {
+    let s = Scene(), game = try process(); defer { game.terminate() }; s.game!.pid = game.processIdentifier
+    try await s.opened(); try await until("asked for the game's process") { s.game!.asked.contains("/health") }; await rest(400); try same(s.quits, 0, "closed while the game runs"); game.terminate(); try await until("closed") { s.quits > 0 }
+  }),
+  ("closes when the game is gone before it could follow it", {
+    let s = Scene(), game = Process(); game.executableURL = URL(filePath: "/usr/bin/true"); try game.run(); game.waitUntilExit(); s.game!.pid = game.processIdentifier; try await s.opened(); try await until("closed") { s.quits > 0 }
+  }),
+  ("shows nothing but the mod's page", {
+    let s = Scene(), port = freePort(), other = Game(port); try await s.opened(); _ = await s.js("location.href = 'http://127.0.0.1:\(port)/'"); await rest(400); try same(other.asked, [], "asked elsewhere"); try same(await s.js("return document.title"), "Staff", "page")
+  }),
+  ("loads the page again when its process is lost", {
+    let s = Scene(); try await s.opened(); let page = (s.it.web.value(forKey: "_webProcessIdentifier") as! NSNumber).int32Value; try same(page > 1, true, "has a process"); kill(page, SIGKILL); try await until("loaded again") { s.game!.asked.filter { $0 == "/" }.count == 2 }; try await until("the page") { await s.js("return document.title") == "Staff" }
+  }),
+  ("Tab goes to every control", {
+    let s = Scene(page: "<title>Staff</title><p><button id=a>A</button> <a id=b href='/x'>B</a> <input id=c type=checkbox> <select id=d><option>D</select> <input id=e type=radio> <button id=f>F</button>"); try await s.opened()
+    var on: [String] = []; for _ in 0..<6 { await s.press("\t", 48); on.append(await s.js("return document.activeElement.id")) }; try same(on, ["a", "b", "c", "d", "e", "f"], "went to")
+  }),
+  ("the page gets the mod's Command keys before macOS does", {
+    let s = Scene(page: "<title>Staff</title><script>var got = []; addEventListener('keydown', e => { if (e.metaKey) { got.push((e.shiftKey ? 'Shift+' : '') + e.code); e.preventDefault(); } })</script>"); try await s.opened()
+    let keys: [(String, UInt16, String)] = [("1", 18, "Digit1"), ("2", 19, "Digit2"), ("3", 20, "Digit3"), ("4", 21, "Digit4"), ("5", 23, "Digit5"), ("6", 22, "Digit6"), ("7", 26, "Digit7"), ("i", 34, "KeyI"), ("p", 35, "KeyP"), ("s", 1, "KeyS"), ("[", 33, "BracketLeft"), ("]", 30, "BracketRight"), ("\\", 42, "Backslash"), ("\r", 36, "Enter")]
+    for k in keys { await s.press(k.0, k.1, .command) }; for k in [("c", UInt16(8)), ("h", 4), ("m", 46)] { await s.press(k.0, k.1, [.command, .shift]) }
+    try same(await s.js("return got.join(' ')"), (keys.map { $0.2 } + ["Shift+KeyC", "Shift+KeyH", "Shift+KeyM"]).joined(separator: " "), "keys on the page")
+  }),
+  ("Command with R, Plus, Minus and 0 reloads and zooms, and the size is kept", {
+    let s = Scene(); try await s.opened(); NSApp.mainMenu = s.it.menu(); await s.press("+", 24, .command); await s.press("=", 24, .command); let big = s.it.web.pageZoom; try same(big > 1.3, true, "bigger"); await s.press("-", 27, .command); try same(s.it.web.pageZoom < big, true, "smaller again")
+    try same(Scene().it.web.pageZoom, s.it.web.pageZoom, "size in a new window"); await s.press("0", 29, .command); try same(s.it.web.pageZoom, 1, "back to normal"); await s.press("r", 15, .command); try await until("loaded again") { s.game!.asked.filter { $0 == "/" }.count == 2 }
+  }),
+  ("the menus have what a Mac user expects", {
+    let s = Scene(), all = s.it.menu().items.flatMap { $0.submenu!.items }.filter { !$0.keyEquivalent.isEmpty }.map { "\($0.keyEquivalentModifierMask.contains(.option) ? "Option+" : "")\($0.keyEquivalent) \($0.action!)" }
+    for want in ["h hide:", "Option+h hideOtherApplications:", "q terminate:", "z undo:", "Z redo:", "x cut:", "c copy:", "v paste:", "a selectAll:", "m performMiniaturize:", "w performClose:"] { try same(all.contains(want), true, want) }
+    for edit in ["cut:", "copy:", "paste:", "selectAll:"] { try same(s.it.web.responds(to: Selector(edit)), true, "the page knows \(edit)") }
+  }),
+  ("a key that nobody wants makes no sound", {
+    let s = Scene(); try await s.opened(); await s.cover(); var beeps = 0; let m = class_getInstanceMethod(NSWindow.self, #selector(NSResponder.noResponder(for:)))!, was = method_getImplementation(m)
+    let count: @convention(block) (AnyObject, Selector) -> Void = { w, _ in if w === s.it.window { beeps += 1 } }; method_setImplementation(m, imp_implementationWithBlock(count)); for k in [("k", UInt16(40)), ("\u{F702}", 123), ("\u{F701}", 125)] { await s.press(k.0, k.1) }; await rest(200); method_setImplementation(m, was); try same(beeps, 0, "sounds")
+  }),
+  ("goes on while the game covers it, and its sounds need no click", {
+    let s = Scene(); try await s.opened(); await s.cover(); try same(await s.js("return document.visibilityState"), "visible", "to the page it is")
+    let late = await s.js("let worst = 0, t = performance.now(); for (let i = 0; i < 30; i++) { await new Promise(r => setTimeout(r, 15)); worst = Math.max(worst, performance.now() - t); t = performance.now(); } return worst < 300"); try same(late, "1", "a wait of 15 ms never takes long")
+    try same(await s.js("const a = new AudioContext(); for (let i = 0; i < 100 && a.state !== 'running'; i++) { await new Promise(r => setTimeout(r, 20)); } const s = a.state; await a.close(); return s"), "running", "sound")
+  }),
+  ("plays every sound of a match without a click or a key", {
+    let once = ["touchline", "goalkick", "cornerfor", "corneragainst", "putinplay", "goalfor", "goalagainst", "gooddefence", "oppgooddefence", "shotattempt", "headerattempt"].map { ("sfx", $0, "") }
+    let parts = [Array(once[..<5]), Array(once[5...]), [("replay", "replaystart", ""), ("replay", "replayend", ""), ("ff", "on", "off")], [("cue", "middle", "off"), ("oppcue", "middle", "off"), ("contested", "on", "off"), ("air", "on", "off"), ("drone", "-0.9", "0"), ("drone", "0.9", "0"), ("pressure", "0.9", "0")]]
+    try await withThrowingTaskGroup(of: Void.self) { g in for part in parts { g.addTask { @MainActor in
+      let s = try await match()
+      for (event, on, off) in part { try await until("silence before \(event) \(on)") { await s.loud().max()! < 0.0002 }; s.game!.send(event, on); try await until("the sound of \(event) \(on)") { await s.loud().max()! > 0.0005 }; if !off.isEmpty { s.game!.send(event, off) } }
+    } }; try await g.waitForAll() }
+  }),
+  ("the sounds of a match come from where the ball is", {
+    let s = try await match(); s.game!.send("contested", "on")
+    for (pan, on, off) in [("-1", 0, 1), ("1", 1, 0)] { s.game!.send("pan", pan); try await until("only heard on side \(on)") { let l = await s.loud(); return l[on] > 0.0005 && l[off] < l[on] / 10 } }
+  }),
+  ("offers what the mod's lists and answers need", { let s = Scene(); try await s.opened(); try same(await s.js("return [CSS.supports('appearance', 'base-select'), typeof document.ariaNotify].join()"), "true,function", "lists inside the page, words for VoiceOver") }),
+]
+
+@main struct Run {
+  static func main() {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    // A key the page does not want goes back to the front window. Here no window is in front, so each gets its own.
+    let send = class_getInstanceMethod(NSApplication.self, #selector(NSApplication.sendEvent(_:)))!, was = unsafeBitCast(method_getImplementation(send), to: (@convention(c) (AnyObject, Selector, NSEvent) -> Void).self)
+    let deliver: @convention(block) (AnyObject, NSEvent) -> Void = { app, e in if e.type == .keyDown, !e.modifierFlags.contains(.command) { e.window?.sendEvent(e) } else { was(app, #selector(NSApplication.sendEvent(_:)), e) } }
+    method_setImplementation(send, imp_implementationWithBlock(deliver))
+    let only = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
+    Task { @MainActor in
+      var failed = 0; let some = tests.filter { only.isEmpty || $0.0.contains(only) }
+      await withTaskGroup(of: Void.self) { g in for t in some { g.addTask { @MainActor in do { try await t.1() } catch { failed += 1; print("FAILED \(t.0)\n       \((error as? Failed)?.why ?? "\(error)")") } } } }
+      if let own = Bundle.main.bundleIdentifier, own.hasSuffix(".test") { UserDefaults.standard.removePersistentDomain(forName: own) }
+      print("\(some.count - failed) of \(some.count) passed"); exit(failed == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("timed out"); exit(2) }; NSApplication.shared.run()
+  }
+}

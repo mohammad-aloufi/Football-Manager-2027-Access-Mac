@@ -25,6 +25,8 @@ internal static class HtmlRenderer
     // library app.js's refresh patches the page through; it must load before app.js runs.
     private static readonly string IdiomorphJs = LoadResource("FM27Access.Plugin.Server.idiomorph.min.js");
     private static readonly string AppJs = LoadResource("FM27Access.Plugin.Server.app.js");
+    // Lists need more on a Mac, where the browser opens them as menus of its own; other systems get the page without it.
+    private static readonly string MacJs = OperatingSystem.IsMacOS() ? LoadResource("FM27Access.Plugin.Server.mac.js") : null;
 
     // Custom feature renderers, consulted before the generic role switch in RenderNode.
     private static readonly List<IElementRenderer> FeatureRenderers = BuildRenderers();
@@ -93,6 +95,7 @@ internal static class HtmlRenderer
         sb.Append("<script>").Append(IdiomorphJs).Append("</script>");
         sb.Append("<script>var FMTOKEN='").Append(ServerText.JsEscape(token)).Append("';</script>");
         sb.Append("<script>").Append(AppJs).Append("</script>");
+        if (MacJs != null) sb.Append("<script>").Append(MacJs).Append("</script>");
         sb.Append("</body></html>");
         return sb.ToString();
     }
