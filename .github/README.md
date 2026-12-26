@@ -121,8 +121,10 @@ For the score and Command+1 to 4, press twice quickly to hear more.
 
 ### The mod's window
 
-- **Command+W:** close it. The game keeps running. Start the app again to get the
-  window back.
+- **Command+Q:** quit the game. It asks you first, but it doesn't remind you to
+  save. The mod closes with it.
+- **Command+W:** close only the mod's window. The game keeps running. Start the
+  app again to get the window back.
 - **Command+R:** reload the page
 - **Command+plus or minus:** bigger or smaller text
 - **Command+0:** normal text size

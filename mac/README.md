@@ -16,6 +16,7 @@ in the folders beside this one. The page's part for the Mac is
   player's Mac and are never part of a download.
 - `loader` builds BepInEx for Apple silicon. The three patches are our changes.
 - `Window.swift` starts the game, shows the mod's page and closes with the game.
+  Command+Q asks the game to quit.
 - `Update.swift` runs before all of that. It asks GitHub for the newest release of
   this repository. A release has the tag `mac-v` with the version, and a file
   whose name begins with `FM27-Access-Mac`. If the version is newer than the app,

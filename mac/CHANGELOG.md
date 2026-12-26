@@ -3,6 +3,12 @@
 What we change for the Mac. The [changelog of the mod](../CHANGELOG.md) has
 everything else.
 
+## 0.9.0.1 - 2026-12-26
+
+- Command+Q quits the game as well. The game asks you first, and the mod closes
+  with it. Command+W still closes only the mod's window.
+- The texts while the game starts are shorter.
+
 ## 0.9.0 - 2026-12-26
 
 The first version for the Mac, made from FM27 Access 0.9.0.

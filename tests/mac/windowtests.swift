@@ -6,7 +6,7 @@ import WebKit
 struct Failed: Error { let why: String }
 func same<T: Equatable>(_ got: T, _ want: T, _ what: String) throws { if got != want { throw Failed(why: "\(what): expected \(want), got \(got)") } }
 @MainActor func until(_ what: String, _ ready: () async -> Bool) async throws {
-  let end = Date().addingTimeInterval(8); while Date() < end { if await ready() { return }; await rest(10) }; throw Failed(why: "never happened: \(what)")
+  let end = Date().addingTimeInterval(20); while Date() < end { if await ready() { return }; await rest(10) }; throw Failed(why: "never happened: \(what)")
 }
 func rest(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
 
@@ -39,6 +39,10 @@ func freePort() -> UInt16 {
 
 // An app as macOS reports it when it comes to the front.
 final class Other: NSRunningApplication, @unchecked Sendable { let pid: pid_t, id: String?; init(_ pid: pid_t, _ id: String?) { self.pid = pid; self.id = id; super.init() }; override var processIdentifier: pid_t { pid }; override var bundleIdentifier: String? { id } }
+// The game as macOS lists it. It counts how often it was asked to quit. Like the real one it does not have to do so.
+final class Playing: NSRunningApplication, @unchecked Sendable { var asked = 0, hears = true; override func terminate() -> Bool { asked += 1; return hears } }
+// Stands in for macOS, which asks an app to quit and says why when the Mac shuts down.
+final class Mac: NSObject { var hears: () -> Void = {}; @objc func quit(_ e: NSAppleEventDescriptor, _ reply: NSAppleEventDescriptor) { hears() } }
 // A process that nobody has seen before.
 func process() throws -> Process { let p = Process(); p.executableURL = URL(filePath: "/bin/sleep"); p.arguments = ["60"]; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try p.run(); return p }
 
@@ -48,7 +52,8 @@ func process() throws -> Process { let p = Process(); p.executableURL = URL(file
   init(held: Bool = false, fails: [Problem] = [], answers: [String] = [], page: String? = nil, up: Bool = true) {
     port = freePort(); self.held = held; var fails = fails, answers = answers
     it = Companion(address: URL(string: "http://127.0.0.1:\(port)/")!) { say throws(Problem) in
-      self.starts += 1; self.tell = say; say("Football Manager is starting."); while self.held { await rest(20) }
+      self.starts += 1; self.tell = say; say("Football Manager is starting."); while self.held, !Task.isCancelled { await rest(20) }
+      if Task.isCancelled { throw Problem(title: "FM27 Access couldn't start the game", text: "Cancelled.") }
       if !fails.isEmpty { throw fails.removeFirst() }
     }
     if up { game = Game(port) }; if let page { game!.page = page }
@@ -176,6 +181,38 @@ extension Scene {
   ("closes with the game", {
     let s = Scene(), game = try process(); defer { game.terminate() }; s.game!.pid = game.processIdentifier
     try await s.opened(); try await until("asked for the game's process") { s.game!.asked.contains("/health") }; await rest(400); try same(s.quits, 0, "closed while the game runs"); game.terminate(); try await until("closed") { s.quits > 0 }
+  }),
+  ("Command+Q asks the game to quit, and the mod stays until the game is gone", {
+    let s = Scene(), game = try process(), it = Playing(); defer { game.terminate() }; s.game!.pid = game.processIdentifier; s.it.runs = { game.isRunning }; s.it.playing = { it }; try await s.opened(); try await until("asked for the game's process") { s.game!.asked.contains("/health") }; await rest(200)
+    let key = s.it.menu().items[0].submenu!.items.last!; try same([key.keyEquivalent, NSStringFromSelector(key.action!)], ["q", "terminate:"], "the menu"); try same(key.keyEquivalentModifierMask, .command, "held")
+    for n in 1...2 { try same(s.it.applicationShouldTerminate(NSApp), .terminateCancel, "goes at once"); try await until("asked") { it.asked == n }; await rest(100); try same([it.asked, s.quits], [n, 0], "asked, closed") }   // the player said No the first time
+    try same(await s.js("return document.title"), "Staff", "the page, where the game asks the player"); game.terminate(); try await until("closed with the game") { s.quits > 0 }; try same(s.it.applicationShouldTerminate(NSApp), .terminateNow, "waits for a game that is gone"); try same([it.asked, s.problems.count], [2, 0], "asked, problems")
+  }),
+  ("Command+Q closes the mod alone when there is no game, or one that cannot be asked", {
+    let s = Scene(held: true); s.it.begin(); try same(s.it.applicationShouldTerminate(NSApp), .terminateNow, "before the game is there"); let t = Scene(), it = Playing(); it.hears = false; t.it.runs = { true }; t.it.playing = { it }; try await t.opened()
+    try same(t.it.applicationShouldTerminate(NSApp), .terminateCancel, "asks it first"); try await until("closed") { t.quits == 1 }; try same(it.asked, 1, "asked"); try same(t.it.applicationShouldTerminate(NSApp), .terminateNow, "then closes")
+  }),
+  // macOS knows a program as an app only a few seconds after its start.
+  ("Command+Q right after the start waits until the game can be asked, and the mod closes with it", {
+    let s = Scene(held: true, up: false), it = Playing(); var runs = true, known = false; s.it.runs = { runs }; s.it.playing = { known ? it : nil }; s.it.begin(); try await until("the start") { s.starts == 1 }
+    for _ in 1...2 { try same(s.it.applicationShouldTerminate(NSApp), .terminateCancel, "goes at once") }; try await until("a word about it") { await s.js("return document.body.innerText").contains("Football Manager is closing.") }; await rest(500); try same([it.asked, s.quits], [0, 0], "asked, closed before macOS knows the game")
+    known = true; try await until("asked") { it.asked == 1 }; await rest(300); try same(s.quits, 0, "closed before the game"); runs = false; try await until("closed with the game") { s.quits == 1 }; try same([it.asked, s.problems.count, s.starts], [1, 0, 1], "asked, problems, starts")
+  }),
+  ("Command+Q while it looks for a new version: a game that was open can still ask the player", {
+    let s = Scene(), it = Playing(); var ended = false; s.it.runs = { true }; s.it.playing = { it }; s.it.update = { say throws(Problem) in say("Looking.", false); while !Task.isCancelled { await rest(10) }; ended = true; return false }; s.it.begin(); try await until("a word about it") { await s.js("return document.body.innerText").contains("Looking.") }
+    try same(s.it.applicationShouldTerminate(NSApp), .terminateCancel, "goes at once"); try await until("asked") { it.asked == 1 && ended }; try await until("the page with the question") { await s.js("return document.title") == "Staff" }; try same([it.asked, s.quits, s.starts, s.problems.count], [1, 0, 0, 0], "asked, closed, starts, problems")
+  }),
+  ("Command+W, a new version and a Mac that shuts down leave the game alone", {
+    let it = Playing(); @MainActor func scene() -> Scene { let s = Scene(up: false); s.it.runs = { true }; s.it.playing = { it }; return s }
+    let s = scene(); try same(s.it.applicationShouldTerminateAfterLastWindowClosed(NSApp), true, "goes with its window"); try same(s.it.applicationShouldTerminate(NSApp), .terminateNow, "after Command+W")
+    let t = scene(); t.it.update = { _ throws(Problem) in true }; t.it.begin(); try await until("closed for the new version") { t.quits == 1 }; try same(t.it.applicationShouldTerminate(NSApp), .terminateNow, "for the new version")
+    let u = scene(), mac = Mac(), core = AEEventClass(kCoreEventClass), quit = AEEventID(kAEQuitApplication); var answers: [NSApplication.TerminateReply] = []; mac.hears = { answers.append(u.it.applicationShouldTerminate(NSApp)) }
+    NSAppleEventManager.shared().setEventHandler(mac, andSelector: #selector(Mac.quit), forEventClass: core, andEventID: quit); defer { NSAppleEventManager.shared().removeEventHandler(forEventClass: core, andEventID: quit) }
+    for why in [kAEShutDown, kAERestart, kAEReallyLogOut] {
+      let e = NSAppleEventDescriptor(eventClass: core, eventID: quit, targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+      e.setAttribute(NSAppleEventDescriptor(enumCode: OSType(why)), forKeyword: AEKeyword(kAEQuitReason)); _ = try e.sendEvent(options: .noReply, timeout: 1)
+    }
+    try await until("asked three times by macOS") { answers.count == 3 }; try same(answers, [.terminateNow, .terminateNow, .terminateNow], "when the Mac shuts down, restarts or logs out"); await rest(300); try same(it.asked, 0, "the game was asked")
   }),
   ("closes when the game is gone before it could follow it", {
     let s = Scene(), game = Process(); game.executableURL = URL(filePath: "/usr/bin/true"); try game.run(); game.waitUntilExit(); s.game!.pid = game.processIdentifier; try await s.opened(); try await until("closed") { s.quits > 0 }

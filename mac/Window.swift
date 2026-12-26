@@ -21,6 +21,7 @@ final class Window: NSWindow {
   private let start: (@escaping @MainActor (String) -> Void) async throws(Problem) -> Void
   private var starting: Task<Void, Never>?, now = ("", false), listens = false   // what is going on until the game is there, and whether the first page can show it
   private var skip: () -> Void = {}   // ends the update, so that the game can start
+  private var closing: Task<Void, Never>?, alone = false   // what Command+Q has set going, and whether this app closes without asking the game
 
   // main.swift says where these are, and the tests put something else in the place of the rest.
   var update: (@escaping @MainActor (String, Bool) -> Void) async throws(Problem) -> Bool = { _ throws(Problem) in false }
@@ -29,6 +30,8 @@ final class Window: NSWindow {
   var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
   var quit: () -> Void = { NSApp.terminate(nil) }
   var apps = NSWorkspace.shared.notificationCenter   // tells which app comes to the front
+  var runs: () -> Bool = { false }                     // whether the game with the mod runs
+  var playing: () -> NSRunningApplication? = { nil }   // that game, as soon as macOS lists it
   lazy var front: () -> Void = { [self] in
     window.makeKeyAndOrderFront(nil)
     // macOS lets an app come forward when it is opened, not when it asks.
@@ -82,17 +85,19 @@ final class Window: NSWindow {
     let looking = Task { () async -> Result<Bool, Problem> in do throws(Problem) { return .success(try await update(tell)) } catch { return .failure(error) } }
     skip = looking.cancel
     switch await looking.value {
-    case .success(true): return quit()
+    case .success(true): return leave()
+    case _ where closing != nil: return
     case .success(false): break
     case .failure(let problem):
       front()
-      if ask(problem) == problem.button, let page = problem.opens { open(page); return quit() }
+      if ask(problem) == problem.button, let page = problem.opens { open(page); return leave() }
     }
     while true {
       do { try await start(tell); return load() } catch {
+        if closing != nil { return }
         front()
-        guard ask(error) == error.button else { return quit() }
-        if let page = error.opens { open(page); return quit() }
+        guard ask(error) == error.button else { return leave() }
+        if let page = error.opens { open(page); return leave() }
       }
     }
   }
@@ -167,7 +172,7 @@ final class Window: NSWindow {
     while true {
       if let pid = await Setup.game(address) {
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { self.quit() } }
+        source.setEventHandler { MainActor.assumeIsolated { self.leave() } }
         source.activate()
         game = source
         forward()
@@ -179,8 +184,39 @@ final class Window: NSWindow {
 
   // --- the app ---
   func applicationDidFinishLaunching(_ notification: Notification) { NSApp.mainMenu = menu(); begin() }
+  // Command+Q quits the game. It asks the player first, and this app closes with it. When the Mac shuts down, macOS asks the game itself.
+  func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+    let shutsDown = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+    guard !alone, !shutsDown, runs() else { return .terminateNow }
+    closing?.cancel()
+    closing = Task { await close() }
+    starting?.cancel()
+    skip()
+    return .terminateCancel
+  }
+  private func close() async {
+    var sent = false
+    if !shown { tell("Football Manager is closing.") }
+    while !Task.isCancelled, !sent || game == nil {   // from then on follow() waits for the end of the game
+      if !runs() { return leave() }
+      // macOS lists the game a few seconds after its start, and only then it can be asked.
+      if !sent, let it = playing() {
+        guard it.terminate() else { return leave() }
+        sent = true
+        if !shown { load() }   // the game asks the player on its page
+      }
+      try? await Task.sleep(for: .milliseconds(200))
+    }
+  }
+  private func leave() {
+    alone = true
+    quit()
+  }
   func applicationWillTerminate(_ notification: Notification) { starting?.cancel() }
-  func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }   // the game goes on
+  func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool {
+    alone = true   // the game goes on
+    return true
+  }
   func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)

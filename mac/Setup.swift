@@ -27,6 +27,8 @@ struct Setup {
 
   private var files: FileManager { .default }
   private var run: URL { home.appending(path: "run") }
+  var mine: String { run.appending(path: Setup.launcher).path }   // the game with the mod
+  var runs: Bool { programs().contains(mine) }
   private var records: URL { home.appending(path: "logs") }
   private var settings: [String] { ["bookmarks.json", "soundsettings.json"].map { "BepInEx/plugins/FM27Access/\($0)" } }
 
@@ -37,7 +39,7 @@ struct Setup {
 
   private func begin(_ say: @escaping @MainActor (String) -> Void) async throws {
     if await pageUp() { return }
-    let mine = run.appending(path: Setup.launcher).path, open = programs().filter { $0.hasSuffix("/" + Setup.launcher) }
+    let open = programs().filter { $0.hasSuffix("/" + Setup.launcher) }
     var game: Process?
     if open.isEmpty {
       let (app, done) = try find()
@@ -59,7 +61,7 @@ struct Setup {
     while Date() < end {
       if await pageUp() { return }
       if let game, !game.isRunning { throw reported("Football Manager closed before it was ready", "Check that you're signed in to Steam, then open FM27 Access again.") }
-      if game == nil, !programs().contains(mine) { return try await begin(say) }   // it was closing, so now it's time for a new one
+      if game == nil, !runs { return try await begin(say) }   // it was closing, so now it's time for a new one
       try await Task.sleep(for: .milliseconds(300))
     }
     throw reported("The mod didn't get ready", "Close Football Manager if it's still open, then open FM27 Access again.")
