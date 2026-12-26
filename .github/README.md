@@ -127,8 +127,6 @@ For the score and Command+1 to 4, press twice quickly to hear more.
 ## Known problems on a Mac
 
 - Playing online has not been tested on a Mac yet.
-- All match sounds play in our tests of the mod's window. We have not checked
-  them in a real match on a Mac yet.
 
 ## Report a problem
 
