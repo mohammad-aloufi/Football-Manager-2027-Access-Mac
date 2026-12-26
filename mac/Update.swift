@@ -1,5 +1,5 @@
-// Gets the newest version of this app from GitHub and puts it in this one's place, before anything else happens. The new one has
-// to be signed by the same developer. Tests: tests/mac/update.sh
+// Looks on GitHub for a newer version of this app, before anything else happens. If the player wants it, it gets it and puts it in
+// this one's place. The new one has to be signed by the same developer. Tests: tests/mac/update.sh
 import Foundation
 import Security
 
@@ -20,15 +20,16 @@ struct Update {
   private struct Broken: Error { let why: String }
 
   /// Whether the new version is open now, so that this one can go. Throws what the player should know. say gets what is going on,
-  /// and whether the player can have the game at once instead. For that the task is cancelled.
-  func run(_ say: @escaping @MainActor (String, Bool) -> Void) async throws(Problem) -> Bool {
+  /// and whether the player can have the game at once instead. For that the task is cancelled. may asks the player.
+  func run(_ say: @escaping @MainActor (String, Bool) -> Void, _ may: @escaping @MainActor (Problem) -> Bool) async throws(Problem) -> Bool {
     await say("Looking for a new version of FM27 Access.", false)
     guard let mine = facts(app)["CFBundleShortVersionString"] as? String, let (newer, file) = await newest(), newer.compare(mine, options: .numeric) == .orderedDescending else { return false }
     if let needs = memory.dictionary(forKey: "needs")?[newer] as? String, !fits(needs) { return false }   // the player knows
     guard [app, app.deletingLastPathComponent()].allSatisfy({ FileManager.default.isWritableFile(atPath: $0.path) }) else {
       throw problem(newer, "FM27 Access can't change the folder it is in. If that isn't your Applications folder, move the app there. Otherwise download the new version yourself.")
     }
-    await say("There's a new version of FM27 Access: \(newer). It's downloading now. When it's done, the app restarts by itself. If you don't want to wait, press Play Now.", true)
+    guard await may(Problem(title: "There's a new version of FM27 Access", text: "Version \(newer) is out. You have \(mine). If you update, the app downloads it and restarts.", button: "Update", other: "Not Now")) else { return false }
+    await say("Downloading version \(newer). When it's done, the app restarts by itself. If you don't want to wait, press Play Now.", true)
     do { try await install(newer, file, say) } catch let known as Problem { throw known } catch {
       if Task.isCancelled { return false }
       try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)

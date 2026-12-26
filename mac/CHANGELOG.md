@@ -9,8 +9,8 @@ The first version for the Mac, made from FM27 Access 0.9.0.
 
 - FM27 Access runs on Macs with Apple silicon, without Rosetta. The app gets the
   mod ready, starts the game and shows the mod in its own window.
-- The app keeps itself up to date. Each time you open it, it first looks for a
-  new version. If there is one, the app downloads it, installs it and restarts.
+- Each time you open the app, it first looks for a new version. If there is one,
+  it asks you. If you say yes, the app downloads it, installs it and restarts.
 - Lists open inside the page and work with VoiceOver and with the arrow keys.
 - Most commands use Command.
 - Command+Q quits the game as well. The game asks you first, and the mod closes

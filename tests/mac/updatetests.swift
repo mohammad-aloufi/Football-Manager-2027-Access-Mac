@@ -45,7 +45,7 @@ func app(_ version: String, maker: String = "me", needs: String = "15.0", at: UR
 final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] = [:]; override func set(_ v: Any?, forKey k: String) { all[k] = v }; override func dictionary(forKey k: String) -> [String: Any]? { all[k] as? [String: Any] } }
 
 @MainActor final class Mac {
-  let place = all.appending(path: UUID().uuidString), github: GitHub; var said: [String] = [], skips: [Bool] = [], opened: [String] = [], opens = true
+  let place = all.appending(path: UUID().uuidString), github: GitHub; var said: [String] = [], skips: [Bool] = [], opened: [String] = [], opens = true, yes = true, questions: [Problem] = [], before: [[String]] = []   // what was asked of GitHub before each question
   var mine: URL { place.appending(path: "Applications/FM27 Access.app") }
   var logs: URL { place.appending(path: "logs") }
   lazy var it: Update = { var u = Update(app: mine, page: URL(string: github.address + "/latest")!, logs: logs) { app in await MainActor.run { self.opened.append(self.word(app)) }; if !(await self.opens) { throw CocoaError(.executableLoad) } }; u.wait = 1; u.silence = 2; u.memory = Memory(); return u }()
@@ -56,7 +56,7 @@ final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] =
     github.has["/FM27-Access-Mac-new.zip"] = try Data(contentsOf: zip); github.newest("mac-v\(version)")
   }
   func word(_ app: URL) -> String { (try? String(contentsOf: app.appending(path: "Contents/Resources/word.txt"), encoding: .utf8)) ?? "nothing there" }
-  func look() async throws(Problem) -> Bool { try await it.run { self.said.append($0); self.skips.append($1) } }
+  func look() async throws(Problem) -> Bool { try await it.run({ self.said.append($0); self.skips.append($1) }, { self.questions.append($0); self.before.append(self.github.asked); return self.yes }) }
   func problem() async throws -> Problem { do { _ = try await look() } catch { return error }; throw Failed(why: "no problem was told, said: \(said)") }
   // The old app is as it was, and nothing was opened.
   func untouched(_ what: String) throws { try same(word(mine), "this is 0.9.0", "\(what): the app"); try same(run("/usr/bin/codesign", "--verify", "--strict", mine.path), 0, "\(what): its signature"); try same(try files.contentsOfDirectory(atPath: mine.deletingLastPathComponent().path), ["FM27 Access.app"], "\(what): beside it") }
@@ -69,8 +69,13 @@ final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] =
     try same(run("/usr/bin/codesign", "--verify", "--strict", m.mine.path), 0, "its signature"); try same(try files.contentsOfDirectory(atPath: m.mine.deletingLastPathComponent().path), ["FM27 Access.app"], "beside it")
     try same(m.said.count, 2, "times told: \(m.said)"); try same(m.said[1].contains("0.9.1") && m.said[1].contains("restarts"), true, "told what is going on: \(m.said[1])")
   }),
+  ("asks the player before it downloads anything, and changes nothing after a no", {
+    let m = try await Mac(); try m.release("0.9.1"); m.yes = false; try same(try await m.look(), false, "after a no"); try same(m.questions.count, 1, "questions"); let q = m.questions[0]; try same(q.buttons, ["Update", "Not Now"], "buttons"); try same(q.opens, nil, "opens a page")
+    try same(q.title, "There's a new version of FM27 Access", "title"); try same(q.text, "Version 0.9.1 is out. You have 0.9.0. If you update, the app downloads it and restarts.", "text"); try same(m.github.asked, ["/latest"], "asked of GitHub"); try same(m.said, ["Looking for a new version of FM27 Access."], "told"); try m.untouched("after a no"); try same(m.opened, [], "opened")
+    m.github.asked = []; m.yes = true; try same(try await m.look(), true, "after a yes the next time"); try same(m.before, [["/latest"], ["/latest"]], "asked of GitHub before the questions"); try same(m.word(m.mine), "this is 0.9.1", "the app"); try same(m.opened, ["this is 0.9.1"], "opened")
+  }),
   ("leaves this one alone when it is the newest", {
-    for (mine, newest) in [("0.9.0", "mac-v0.9.0"), ("0.9.0.1", "mac-v0.9.0"), ("0.10.0", "mac-v0.9.9"), ("1.0", "mac-v0.99.12")] { let m = try await Mac(mine); m.github.newest(newest); try same(try await m.look(), false, "\(newest) over \(mine)"); try same([m.github.asked.count, m.said.count, m.opened.count], [1, 1, 0], "asked, told, opened with \(newest)") }
+    for (mine, newest) in [("0.9.0", "mac-v0.9.0"), ("0.9.0.1", "mac-v0.9.0"), ("0.10.0", "mac-v0.9.9"), ("1.0", "mac-v0.99.12")] { let m = try await Mac(mine); m.github.newest(newest); try same(try await m.look(), false, "\(newest) over \(mine)"); try same([m.github.asked.count, m.said.count, m.opened.count, m.questions.count], [1, 1, 0, 0], "asked, told, opened, questions with \(newest)") }
   }),
   ("knows which version is newer", {
     for (mine, newest) in [("0.9.0", "0.9.0.1"), ("0.9.0.1", "0.9.0.2"), ("0.9.0.9", "0.9.0.10"), ("0.9.0.2", "0.9.1"), ("0.9.1", "0.10.0"), ("0.10.0", "1.0")] { let m = try await Mac(mine); try m.release(newest); try same(try await m.look(), true, "\(newest) over \(mine)"); try same(m.word(m.mine), "this is \(newest)", "the app") }
@@ -78,7 +83,7 @@ final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] =
   ("lets the game start when GitHub is not there, says nothing useful or takes too long", {
     let m = try await Mac(); try same(try await m.look(), false, "without a page"); for nonsense in ["<html>Sign in to this network</html>", "{\"message\":\"API rate limit exceeded\"}", "{\"tag_name\":\"nightly\",\"assets\":[]}"] { m.github.has["/latest"] = Data(nonsense.utf8); try same(try await m.look(), false, nonsense) }
     m.github.newest("mac-v0.9.1", ["Notes.txt"]); try same(try await m.look(), false, "a new version without the app"); m.github.silent = true; let since = Date(); try same(try await m.look(), false, "without an answer"); try same(-since.timeIntervalSinceNow < 2, true, "gave up after \(-since.timeIntervalSinceNow) s")
-    var gone = Update(app: m.mine, page: URL(string: "http://127.0.0.1:9/latest")!, logs: m.logs) { _ in }; gone.wait = 1; try same(try await gone.run { _, _ in }, false, "with nobody there"); try m.untouched("after that")
+    var gone = Update(app: m.mine, page: URL(string: "http://127.0.0.1:9/latest")!, logs: m.logs) { _ in }; gone.wait = 1; try same(try await gone.run({ _, _ in }, { _ in true }), false, "with nobody there"); try m.untouched("after that")
   }),
   ("only takes an app from the same maker that nobody changed", {
     let m = try await Mac(); try m.release("0.9.1", maker: "somebody else"); let p = try await m.problem(); try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons"); try same(p.opens?.absoluteString, Setup.site + "/releases/latest", "its page"); try same(p.text.contains("0.9.1"), true, "names the version: \(p.text)"); try m.untouched("from somebody else")
@@ -91,7 +96,7 @@ final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] =
   // Otherwise the app would get it again and again.
   ("says once that a new version needs a newer macOS, and does not get it again until macOS or the version is another", {
     let m = try await Mac(); try m.release("0.9.1", needs: "99.1"); let p = try await m.problem(); try same(p.text.contains("0.9.1") && p.text.contains("macOS 99.1"), true, "told: \(p.text)"); try same(p.buttons, ["Play Now"], "buttons"); try m.untouched("too new"); try same(m.opened, [], "opened")
-    m.github.asked = []; try same(try await m.look(), false, "the next time"); try same(m.github.asked, ["/latest"], "asked of GitHub the next time"); m.it.memory.set(["0.9.1": "15.0"], forKey: "needs"); _ = try await m.problem(); try same(m.github.asked.count, 3, "asked of GitHub with a newer macOS")
+    m.github.asked = []; try same(try await m.look(), false, "the next time"); try same(m.github.asked, ["/latest"], "asked of GitHub the next time"); try same(m.questions.count, 1, "questions"); m.it.memory.set(["0.9.1": "15.0"], forKey: "needs"); _ = try await m.problem(); try same(m.github.asked.count, 3, "asked of GitHub with a newer macOS")
     let v = ProcessInfo.processInfo.operatingSystemVersion; try m.release("0.9.2", needs: "\(v.majorVersion).\(v.minorVersion)"); try same(try await m.look(), true, "one that needs this macOS"); try same(m.word(m.mine), "this is 0.9.2", "the app")
   }),
   ("stops when the player would rather play", {
@@ -109,7 +114,7 @@ final class Memory: UserDefaults, @unchecked Sendable { var all: [String: Any] =
     try same(how.count >= 2 && how == how.sorted() && how.allSatisfy { $0 > 0 && $0 < 100 }, true, "told: \(m.said)")
   }),
   ("says so when it cannot change its own folder, before it downloads anything", {
-    let m = try await Mac(), folder = m.mine.deletingLastPathComponent().path; try m.release("0.9.1"); chmod(folder, 0o555); defer { chmod(folder, 0o755) }; let p = try await m.problem(); try same(p.text.contains("Applications"), true, "told: \(p.text)"); try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons"); try same(m.github.asked, ["/latest"], "asked of GitHub"); try m.untouched("without the right to")
+    let m = try await Mac(), folder = m.mine.deletingLastPathComponent().path; try m.release("0.9.1"); chmod(folder, 0o555); defer { chmod(folder, 0o755) }; let p = try await m.problem(); try same(p.text.contains("Applications"), true, "told: \(p.text)"); try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons"); try same(m.github.asked, ["/latest"], "asked of GitHub"); try same(m.questions, [], "questions"); try m.untouched("without the right to")
   }),
   ("takes the old one back when the new one does not open", { let m = try await Mac(); try m.release("0.9.1"); m.opens = false; _ = try await m.problem(); try same(m.opened, ["this is 0.9.1"], "tried"); try m.untouched("after that") }),
 ]

@@ -20,8 +20,8 @@ in the folders beside this one. The page's part for the Mac is
 - `Update.swift` runs before all of that. It asks GitHub for the newest release of
   this repository. A release has the tag `mac-v` with the version, and a file
   whose name begins with `FM27-Access-Mac`. If the version is newer than the app,
-  `Update.swift` downloads it, checks that the same developer signed it, puts it
-  in the app's place and opens it.
+  `Update.swift` asks the player. After a yes it downloads the new version, checks
+  that the same developer signed it, puts it in the app's place and opens it.
 
 ## Build it
 

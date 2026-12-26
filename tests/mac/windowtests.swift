@@ -94,21 +94,40 @@ extension Scene {
 
 @MainActor let tests: [(String, () async throws -> Void)] = [
   ("looks for a new version before anything else, and closes when that one is open", {
-    let s = Scene(answers: ["Start Game"], up: false); var going = true; s.it.update = { say throws(Problem) in s.looks += 1; say("Looking for a new version.", false); while going { await rest(20) }; return true }; s.it.begin()
+    let s = Scene(answers: ["Start Game"], up: false); var going = true; s.it.update = { say, _ throws(Problem) in s.looks += 1; say("Looking for a new version.", false); while going { await rest(20) }; return true }; s.it.begin()
     try await until("a word about it") { await s.js("return document.body.innerText").contains("Looking for a new version") }; await rest(300); try same([s.starts, s.quits], [0, 0], "starts, closed while it looks"); going = false
     try await until("closed") { s.quits == 1 }; await rest(300); try same([s.looks, s.starts, s.problems.count], [1, 0, 0], "looked, starts, problems")
   }),
   ("starts the game when there is no new version, and looks only once", {
-    let p = Problem(title: "Steam wasn't open", text: "Sign in.", button: "Start Game"), s = Scene(fails: [p, p], answers: ["Start Game", "Start Game"]); s.it.update = { _ throws(Problem) in s.looks += 1; try? await Task.sleep(for: .milliseconds(50)); return false }; try await s.opened(); try same([s.looks, s.starts, s.quits], [1, 3, 0], "looked, starts, closed")
+    let p = Problem(title: "Steam wasn't open", text: "Sign in.", button: "Start Game"), s = Scene(fails: [p, p], answers: ["Start Game", "Start Game"]); s.it.update = { _, _ throws(Problem) in s.looks += 1; try? await Task.sleep(for: .milliseconds(50)); return false }; try await s.opened(); try same([s.looks, s.starts, s.quits], [1, 3, 0], "looked, starts, closed")
   }),
   ("lets the player go on when the new version did not work, or get it by hand", {
-    let p = Problem(title: "It didn't work", text: "Version 2 is out.", button: "Open the Download Page", opens: URL(string: "https://example.org/new")!, other: "Play Now"); let s = Scene(answers: ["Play Now"]); s.it.update = { _ throws(Problem) in throw p }; try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons")
-    try await s.opened(); try same(s.problems, [p], "told"); try same([s.starts, s.pages.count, s.quits], [1, 0, 0], "starts, pages opened, closed"); let t = Scene(answers: ["Open the Download Page"]); t.it.update = { _ throws(Problem) in throw p }; t.it.begin()
+    let p = Problem(title: "It didn't work", text: "Version 2 is out.", button: "Open the Download Page", opens: URL(string: "https://example.org/new")!, other: "Play Now"); let s = Scene(answers: ["Play Now"]); s.it.update = { _, _ throws(Problem) in throw p }; try same(p.buttons, ["Open the Download Page", "Play Now"], "buttons")
+    try await s.opened(); try same(s.problems, [p], "told"); try same([s.starts, s.pages.count, s.quits], [1, 0, 0], "starts, pages opened, closed"); let t = Scene(answers: ["Open the Download Page"]); t.it.update = { _, _ throws(Problem) in throw p }; t.it.begin()
     try await until("closed") { t.quits == 1 }; await rest(200); try same(t.pages, ["https://example.org/new"], "opened"); try same(t.starts, 0, "starts")
+  }),
+  ("shows the question about a new version, and starts the game after a no", {
+    let q = Problem(title: "Version 2 is out", text: "You have 1.", button: "Update", other: "Not Now"); var said: [Bool] = [], came: [Int] = []; let s = Scene(answers: ["Not Now"]); s.it.update = { _, may throws(Problem) in came.append(s.fronts); said.append(may(q)); came.append(s.fronts); return said[0] }
+    try await s.opened(); try same(s.problems, [q], "asked"); try same(said, [false], "the answer"); try same(came[1] - came[0], 1, "to the front for it"); try same([s.starts, s.quits], [1, 0], "starts, closed"); let t = Scene(answers: ["Update"]); t.it.update = { _, may throws(Problem) in may(q) }; t.it.begin(); try await until("closed for the new version") { t.quits == 1 }; try same(t.starts, 0, "starts")
+  }),
+  // The question comes about half a second after the window. Then VoiceOver reads it, and the window again after it.
+  ("says nothing while a question is open, and gives VoiceOver time for the window after it", {
+    let s = Scene(held: true); s.it.web.configuration.userContentController.addUserScript(WKUserScript(source: "window.said = []; document.ariaNotify = t => said.push([t, Date.now()])", injectionTime: .atDocumentStart, forMainFrameOnly: true)); var over = 0.0
+    s.it.ask = { _ in RunLoop.main.run(until: Date() + 1.5); over = Date().timeIntervalSince1970 * 1000; return "Not Now" }
+    s.it.update = { say, may throws(Problem) in say("Looking.", false); await rest(400); return may(Problem(title: "Version 2 is out", text: "You have 1.", button: "Update", other: "Not Now")) }; s.it.begin()
+    try await until("said") { await s.js("return said.at(-1)?.[0]") == "Football Manager is starting." }; try same(await s.js("return said.map(t => t[0]).join()"), "Football Manager is starting.", "said"); let gap = Double(await s.js("return said[0][1]"))! - over; try same(gap >= 950, true, "it came \(Int(gap)) ms after the question")
+  }),
+  ("asks in an alert: Return is its first button, Escape its last", {
+    let s = Scene(up: false), real = Companion(address: URL(string: "http://127.0.0.1:9/")!) { _ throws(Problem) in }.ask, q = Problem(title: "Version 2 is out", text: "You have 1.", button: "Update", other: "Not Now"); _ = s
+    func buttons(_ v: NSView) -> [NSButton] { v.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons($0) } }
+    for want in q.buttons {
+      var seen: [String: String] = [:]; let press = Timer(timeInterval: 0.05, repeats: true) { t in MainActor.assumeIsolated { guard let w = NSApp.modalWindow, let v = w.contentView else { return }; let all = buttons(v).filter { !$0.title.isEmpty }; for b in all { seen[b.title] = b.cell === w.defaultButtonCell ? "Return" : b.keyEquivalent }; t.invalidate(); all.first { $0.title == want }?.performClick(nil) } }
+      RunLoop.main.add(press, forMode: .modalPanel); try same(real(q), want, "pressed"); try same(seen, ["Update": "Return", "Not Now": "\u{1b}"], "buttons and their keys")
+    }
   }),
   ("has a button to play at once while a new version is on its way, and only then", {
     let s = Scene(held: true), button = { await s.js("const b = [...document.querySelectorAll('button')].find(b => b.checkVisibility()); return b ? b.textContent : 'none'") }; var next = false
-    s.it.update = { say throws(Problem) in say("Looking.", false); while !next { await rest(10) }; say("Version 2 is on its way.", true); while !Task.isCancelled { await rest(10) }; return false }; s.it.begin()
+    s.it.update = { say, _ throws(Problem) in say("Looking.", false); while !next { await rest(10) }; say("Version 2 is on its way.", true); while !Task.isCancelled { await rest(10) }; return false }; s.it.begin()
     try await until("the first word") { await s.js("return document.body.innerText").contains("Looking.") }; try same(await button(), "none", "button while it looks"); next = true; try await until("the button") { await button() == "Play Now" }; try same(s.starts, 0, "starts before it is pressed")
     _ = await s.js("document.querySelector('button').click()"); try await until("the start") { await s.js("return document.body.innerText").contains("Football Manager is starting.") }; try same(await button(), "none", "button while the game starts"); try same([s.starts, s.quits, s.problems.count], [1, 0, 0], "starts, closed, problems")
     s.held = false; try await until("the game's page") { await s.js("return document.title") == "Staff" }
@@ -116,7 +135,7 @@ extension Scene {
   // VoiceOver reads the window first. What comes before it is done with that would get lost.
   ("gives VoiceOver time for the window, however soon the next word comes", {
     let s = Scene(held: true); s.it.web.configuration.userContentController.addUserScript(WKUserScript(source: "window.said = []; document.ariaNotify = t => said.push(t + ' ' + (performance.now() >= 950))", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-    s.it.update = { say throws(Problem) in say("Looking.", false); await rest(400); say("Nearly there.", false); await rest(200); return false }; s.it.begin(); try await until("said") { await s.js("return said.at(-1)?.startsWith('Football Manager is starting.')") == "1" }; try same(await s.js("return said.filter(t => t.endsWith('false')).join()"), "", "said too early")
+    s.it.update = { say, _ throws(Problem) in say("Looking.", false); await rest(400); say("Nearly there.", false); await rest(200); return false }; s.it.begin(); try await until("said") { await s.js("return said.at(-1)?.startsWith('Football Manager is starting.')") == "1" }; try same(await s.js("return said.filter(t => t.endsWith('false')).join()"), "", "said too early")
     s.tell!("Getting the mod ready."); try await until("the next word") { await s.js("return said.at(-1)") == "Getting the mod ready. true" }
   }),
   ("says that the game is starting, then shows its page and comes to the front", {
@@ -199,13 +218,13 @@ extension Scene {
     known = true; try await until("asked") { it.asked == 1 }; await rest(300); try same(s.quits, 0, "closed before the game"); runs = false; try await until("closed with the game") { s.quits == 1 }; try same([it.asked, s.problems.count, s.starts], [1, 0, 1], "asked, problems, starts")
   }),
   ("Command+Q while it looks for a new version: a game that was open can still ask the player", {
-    let s = Scene(), it = Playing(); var ended = false; s.it.runs = { true }; s.it.playing = { it }; s.it.update = { say throws(Problem) in say("Looking.", false); while !Task.isCancelled { await rest(10) }; ended = true; return false }; s.it.begin(); try await until("a word about it") { await s.js("return document.body.innerText").contains("Looking.") }
+    let s = Scene(), it = Playing(); var ended = false; s.it.runs = { true }; s.it.playing = { it }; s.it.update = { say, _ throws(Problem) in say("Looking.", false); while !Task.isCancelled { await rest(10) }; ended = true; return false }; s.it.begin(); try await until("a word about it") { await s.js("return document.body.innerText").contains("Looking.") }
     try same(s.it.applicationShouldTerminate(NSApp), .terminateCancel, "goes at once"); try await until("asked") { it.asked == 1 && ended }; try await until("the page with the question") { await s.js("return document.title") == "Staff" }; try same([it.asked, s.quits, s.starts, s.problems.count], [1, 0, 0, 0], "asked, closed, starts, problems")
   }),
   ("Command+W, a new version and a Mac that shuts down leave the game alone", {
     let it = Playing(); @MainActor func scene() -> Scene { let s = Scene(up: false); s.it.runs = { true }; s.it.playing = { it }; return s }
     let s = scene(); try same(s.it.applicationShouldTerminateAfterLastWindowClosed(NSApp), true, "goes with its window"); try same(s.it.applicationShouldTerminate(NSApp), .terminateNow, "after Command+W")
-    let t = scene(); t.it.update = { _ throws(Problem) in true }; t.it.begin(); try await until("closed for the new version") { t.quits == 1 }; try same(t.it.applicationShouldTerminate(NSApp), .terminateNow, "for the new version")
+    let t = scene(); t.it.update = { _, _ throws(Problem) in true }; t.it.begin(); try await until("closed for the new version") { t.quits == 1 }; try same(t.it.applicationShouldTerminate(NSApp), .terminateNow, "for the new version")
     let u = scene(), mac = Mac(), core = AEEventClass(kCoreEventClass), quit = AEEventID(kAEQuitApplication); var answers: [NSApplication.TerminateReply] = []; mac.hears = { answers.append(u.it.applicationShouldTerminate(NSApp)) }
     NSAppleEventManager.shared().setEventHandler(mac, andSelector: #selector(Mac.quit), forEventClass: core, andEventID: quit); defer { NSAppleEventManager.shared().removeEventHandler(forEventClass: core, andEventID: quit) }
     for why in [kAEShutDown, kAERestart, kAEReallyLogOut] {

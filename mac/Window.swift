@@ -24,7 +24,7 @@ final class Window: NSWindow {
   private var closing: Task<Void, Never>?, alone = false   // what Command+Q has set going, and whether this app closes without asking the game
 
   // main.swift says where these are, and the tests put something else in the place of the rest.
-  var update: (@escaping @MainActor (String, Bool) -> Void) async throws(Problem) -> Bool = { _ throws(Problem) in false }
+  var update: (@escaping @MainActor (String, Bool) -> Void, @escaping @MainActor (Problem) -> Bool) async throws(Problem) -> Bool = { _, _ throws(Problem) in false }
   var report: () -> URL = { URL(string: Setup.site + "/issues/new/choose")! }
   var logs: () throws -> URL = { throw CocoaError(.fileNoSuchFile) }
   var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -82,24 +82,31 @@ final class Window: NSWindow {
   }
 
   private func run() async {
-    let looking = Task { () async -> Result<Bool, Problem> in do throws(Problem) { return .success(try await update(tell)) } catch { return .failure(error) } }
+    let looking = Task { () async -> Result<Bool, Problem> in do throws(Problem) { return .success(try await update(tell, asks)) } catch { return .failure(error) } }
     skip = looking.cancel
     switch await looking.value {
     case .success(true): return leave()
     case _ where closing != nil: return
     case .success(false): break
     case .failure(let problem):
-      front()
-      if ask(problem) == problem.button, let page = problem.opens { open(page); return leave() }
+      if asks(problem), let page = problem.opens { open(page); return leave() }
     }
     while true {
       do { try await start(tell); return load() } catch {
         if closing != nil { return }
-        front()
-        guard ask(error) == error.button else { return leave() }
+        guard asks(error) else { return leave() }
         if let page = error.opens { open(page); return leave() }
       }
     }
+  }
+
+  // Whether the player presses the first button. VoiceOver reads the alert and then the window again, and until then the page is quiet.
+  private func asks(_ problem: Problem) -> Bool {
+    tell("")
+    front()
+    let yes = ask(problem) == problem.button
+    web.evaluateJavaScript("from = Date.now() + 1000")
+    return yes
   }
 
   // The page until the game's own is there. VoiceOver says each new word on it, the first one when it is done with the window.
@@ -109,7 +116,7 @@ final class Window: NSWindow {
     let soon, from;
     function tell(text, may, wait) {
       now.textContent = text; skip.hidden = !may; from ??= Date.now() + wait;
-      clearTimeout(soon); soon = setTimeout(() => document.ariaNotify(text), from - Date.now());
+      clearTimeout(soon); if (text) soon = setTimeout(() => document.ariaNotify(text), from - Date.now());
     }
     </script>
     """

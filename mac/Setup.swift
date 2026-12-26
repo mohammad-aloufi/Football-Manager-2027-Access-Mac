@@ -2,7 +2,8 @@
 // its small launcher, which lies in a folder of its own beside links to the real game. Tests: tests/mac/setup.sh
 import Foundation
 
-/// What is in the way, in words for the player. The button opens a page, or goes on once the player has put it right.
+/// What is in the way, in words for the player. The button opens a page, or goes on once the player has put it right. Also a question,
+/// and then the button is the yes.
 struct Problem: Error, Equatable {
   let title: String, text: String
   var button: String?, opens: URL?, other = "Quit"

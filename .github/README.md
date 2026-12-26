@@ -39,9 +39,9 @@ Steam.
 
 ### Update or remove it
 
-- **Update:** the app does this itself. Each time you open it, it first looks for
-  a new version. If there is one, the app downloads it, installs it and restarts.
-  Your bookmarks and sound settings stay.
+- **Update:** each time you open the app, it first looks for a new version. If
+  there is one, it asks you. Press **Update**, and the app downloads the new
+  version, installs it and restarts. Your bookmarks and sound settings stay.
 - **Remove:** move the app to the Trash. The files it made are in the folder
   `FM27 Access` in `~/Library/Application Support`, and you can delete that
   folder too. Your game and your saves stay as they are.
