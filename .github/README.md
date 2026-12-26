@@ -158,7 +158,8 @@ Please do not send Mac problems to Leo Guima. We look after the Mac version.
 Do you want to build the Mac app yourself or work on it?
 [mac/README.md](../mac/README.md) has the steps, and
 [mac/CHANGELOG.md](../mac/CHANGELOG.md) says what changed in each version. The
-other guides in this repository are for the Windows version.
+other guides in this repository belong to Leo Guima's mod and don't fit the Mac
+version.
 
 FM27 Access is an unofficial community project independent of Sports Interactive
 and SEGA. Football Manager and related trademarks belong to their respective

@@ -1,8 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Problem on Windows
-    url: https://github.com/leoguimaoficial/Football-Manager-2027-Access/issues/new/choose
-    about: This page is for the Mac version. Leo Guima makes the Windows version and takes reports about it on his page.
   - name: How to play and all commands on a Mac
     url: https://github.com/mohammad-aloufi/Football-Manager-2027-Access-Mac#how-to-play
     about: Read how the mod works on a Mac, which commands it has and which problems are known.
