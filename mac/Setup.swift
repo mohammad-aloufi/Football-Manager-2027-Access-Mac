@@ -48,10 +48,10 @@ struct Setup {
       guard done else { throw Problem(title: "Steam hasn't finished with Football Manager", text: "It still has to install or update the game. Let it finish, then press Try Again.", button: "Try Again") }
       try files.createDirectory(at: records, withIntermediateDirectories: true)
       try await prepare(app, say)
-      await say("Football Manager is starting. This takes about a minute. The game comes to the front first, then the mod opens in this window.")
+      await say("Football Manager is starting. This takes about a minute.")
       game = try launch()
     } else if open.contains(mine) {
-      await say("Football Manager is open. The mod opens in this window as soon as it's ready.")
+      await say("Football Manager is open. The mod is still loading.")
     } else {
       throw Problem(title: "Football Manager is already open", text: "It was started without the mod. Close it, then press Try Again.", button: "Try Again")
     }

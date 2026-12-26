@@ -84,7 +84,7 @@ func program(_ texts: [String: String]) async throws -> URL {
     }
     try same(codesign("--verify").0, 0, "its signature is intact")
     let may = try codesign("-d", "--entitlements", "-", "--xml").1; for right in ["allow-dyld-environment-variables", "allow-jit", "disable-library-validation"] { try same(may.contains("com.apple.security.cs.\(right)"), true, right) }
-    try same(m.said.count, 2, "times told"); try same(m.said[0].contains("only happens"), true, "told about the first time"); try same(m.said[1].contains("is starting"), true, "told about the start")
+    try same(m.said.count, 2, "times told"); try same(m.said[0].contains("only happens"), true, "told about the first time"); try same(m.said[1], "Football Manager is starting. This takes about a minute.", "told about the start")
   }),
   ("does the long part only once", {
     let m = try Mac(); _ = try await m.play(); m.said = []; _ = try await m.play(); try same(m.helped, 1, "times made"); try same(m.said.count, 1, "times told")
@@ -131,7 +131,7 @@ func program(_ texts: [String: String]) async throws -> URL {
   }),
   ("waits for a game that is just starting, and starts a new one when that one closes", {
     let m = try Mac(), copy = m.run.appending(path: "fm.app/Contents/MacOS/Football Manager 27").path; m.programs.append(copy); let start = Task { try await m.play() }
-    try await until("a word about it") { m.said.count == 1 }; try same(m.said[0].contains("is open"), true, "told: \(m.said)"); try same(files.fileExists(atPath: m.all.appending(path: "started").path), false, "started a second one")
+    try await until("a word about it") { m.said.count == 1 }; try same(m.said[0], "Football Manager is open. The mod is still loading.", "told"); try same(files.fileExists(atPath: m.all.appending(path: "started").path), false, "started a second one")
     m.programs.removeLast(); try same(try await start.value.contains("word=\(copy)"), true, "started a new one")
   }),
   ("only takes the mod's own page for the mod", {
