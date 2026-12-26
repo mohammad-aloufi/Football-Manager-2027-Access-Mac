@@ -9,7 +9,7 @@ quiet() { "$@" > "$out/log.txt" 2>&1 || { tail -n 30 "$out/log.txt" >&2; exit 1;
 build() { quiet dotnet build "$repo/$1.csproj" -c Release --configfile "$mac/loader/nuget.config" -p:FM27GameDir="$made" -p:BepInExDir="$made/BepInEx" -p:PathMap="$repo=/mod" -v q -nologo; }
 
 rm -rf "$out/FM27 Access.app"; mkdir -p "$app/MacOS" "$app/Frameworks" "$app/Resources/Licenses" "$parts/$mod" "$parts/BepInEx/config"
-# The version is the newest one in our changelog. It begins with the mod's: 0.9.0.1 is our first change to 0.9.0.
+# The version is the newest one in our changelog. It begins with the mod's: our first change after 0.9.0 would be 0.9.0.1.
 cp "$mac/Info.plist" "$app/"; of="$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' "$repo/Directory.Build.props")"; version="$(sed -n '/^## /{s/^## \([0-9.]*\).*/\1/p;q;}' "$mac/CHANGELOG.md")"
 case "$version." in "$of."*) ;; *) echo "The mod is at $of. mac/CHANGELOG.md needs an entry for it." >&2; exit 1;; esac
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"

@@ -50,7 +50,7 @@ struct Update {
     return "\(mac.majorVersion).\(mac.minorVersion).\(mac.patchVersion)".compare(needs, options: .numeric) != .orderedAscending
   }
 
-  // A release has its version in its tag, as in mac-v0.9.0.1. Without an answer the player just goes on.
+  // A release has its version in its tag, as in mac-v0.9.0. Without an answer the player just goes on.
   private func newest() async -> (String, URL)? {
     let session = session(wait, wait)
     defer { session.finishTasksAndInvalidate() }

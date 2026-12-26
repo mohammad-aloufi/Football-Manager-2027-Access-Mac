@@ -37,7 +37,7 @@ new versions. To give it to others, `mac/release.sh` signs it with an Apple
 Developer account, has Apple check it and packs it.
 
 The version is the newest one in `CHANGELOG.md`. It begins with the version of the
-mod, so 0.9.0.1 is our first change to 0.9.0.
+mod, so our first change after 0.9.0 would be 0.9.0.1.
 
 ## Test it
 

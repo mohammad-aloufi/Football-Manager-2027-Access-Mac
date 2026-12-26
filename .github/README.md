@@ -41,9 +41,9 @@ Steam.
 
 - **Update:** the app does this itself. Each time you open it, it first looks for
   a new version. If there is one, the app downloads it, installs it and restarts.
-  Your bookmarks and sound settings stay. Version 0.9.0 cannot do this yet, so
-  download the newest version once by hand and move it to your Applications
-  folder in place of the old one.
+  Your bookmarks and sound settings stay. The very first download could not do
+  this yet. If yours is from before December 27, 2026, download the app once more
+  and move it to your Applications folder in place of the old one.
 - **Remove:** move the app to the Trash. The files it made are in the folder
   `FM27 Access` in `~/Library/Application Support`, and you can delete that
   folder too. Your game and your saves stay as they are.
