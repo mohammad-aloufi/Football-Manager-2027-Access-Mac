@@ -36,6 +36,11 @@ tests(['key', 'voiceover'], true, {
   'a set-piece move goes to the game, also after a refusal': async function () {
     REFUSE = true; await choose(list('move'), 'Far post'); await wait(); REFUSE = false; await choose(list('move'), 'Far post'); await wait(); same(sent('/activate').map(function (u) { return u.split('&')[0]; }), ['/activate?id=m1', '/activate?id=m1'], 'sent');
   },
+  'a substitution goes to the game, and the list starts on the first player': async function () {
+    await open(list('swap')); await until(function () { return names(el('swap')).length === 3; }, 'entries'); await wait(30); same(at(), 'entry Costa', 'focus'); await pick(list('swap'), 'Ramos'); await wait();
+    same([sent('/dropdown/select'), names(el('swap')), el('swap').getAttribute('aria-label')], [['/dropdown/select?path=&index=2&id=swap'], ['Ramos'], 'Replace player, Ramos'], 'sent, shown, name');
+    await choose(list('swap'), 'Costa'); await wait(); same([sent('/dropdown/select').length, names(el('swap'))], [2, ['Costa']], 'the next one: times sent, shown');
+  },
   'a list on a player card goes to the game': async function () {
     fmplayer('card'); await wait(); await choose(function () { return document.querySelector('#card-panel select'); }, 'Reserves'); await wait(); same(sent('/dropdown/select'), ['/dropdown/select?path=2&index=1&id=card'], 'sent');
   }

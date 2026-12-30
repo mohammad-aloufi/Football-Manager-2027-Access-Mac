@@ -3,6 +3,22 @@
 What we change for the Mac. The [changelog of the mod](../CHANGELOG.md) has
 everything else.
 
+## 0.10.0 - 2026-12-31
+
+Leo Guima's FM27 Access 0.10.0, now on the Mac. The
+[changelog of the mod](../CHANGELOG.md) lists everything that is new. The most
+important changes:
+
+- Squad, the Player Database and messages open faster, and so do Back and
+  Forward. Search shows its results sooner.
+- In a match, the list for a substitution names the player who goes off. The mod
+  says that a change worked only when the game has made it. Changes that are
+  still waiting are shown at the top, and you can edit or cancel them there.
+- The recruitment focuses are a table with one focus per row.
+- Set-piece instructions, contract bonuses, youth lineups, the table before a
+  match and the charts in the Data Hub have clearer names.
+- The button for a press conference opens the invitation in Messages.
+
 ## 0.9.0 - 2026-12-26
 
 The first version for the Mac, made from FM27 Access 0.9.0.

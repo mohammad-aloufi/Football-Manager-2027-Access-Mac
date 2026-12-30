@@ -2,7 +2,7 @@
 // real('key', 'Space') is a real key press, also with Option+, Control+, Command+ or Shift+ in front, or Held+ for a key held down. real('press', a list),
 // real('entry', an entry) and real('menu', an item) are what VoiceOver does on that name, and real('read', a list) is what it
 // says there. run.swift does them from outside the page. press() below only imitates a key.
-var LOG = [], ERRORS = [], WAY = 'key', REFUSE = false, SLOW = 15, GAME = { db: 0, sub: 0, mark: -1, ti: 0, tir: 1, cell: 0, actions: null, pay: 2400 };
+var LOG = [], ERRORS = [], WAY = 'key', REFUSE = false, SLOW = 15, GAME = { db: 0, sub: 0, mark: -1, ti: 0, tir: 1, cell: 0, man: 'Silva', actions: null, pay: 2400 };
 var SIZES = ['Small database', 'Medium database', 'Large database', 'Custom database'], PLAYERS = [15000, 30000, 60000, 0];
 // Every text the page hands VoiceOver, and whether it cuts in.
 var TOLD = [], tell = Document.prototype.ariaNotify;
@@ -29,7 +29,7 @@ function bodyHtml() {
     + closed('pay', 'Wage', wage()).replace('</p>', ' <button type="button" id="pay_dn" onclick="step(\'pay\',-1)">decrease</button> <button type="button" id="pay_up" onclick="step(\'pay\',1)">increase</button></p>')
     + tactic('ti', 'Passing', GAME.ti, ' data-ti-cur="' + GAME.ti + '"') + tactic('tir', 'Tempo', GAME.tir, ' data-ti-remote="1"')
     + '<p><select id="move" data-spmove="1" aria-label="Move A1"><option selected value="">Near post</option><option value="m1" data-h="Far post">Far post</option></select></p>'
-    + '<table><tr><th>Player</th><td>' + closed('cell', 'Bench slot', ['Choose', 'Bench 1'][GAME.cell]) + '</td></tr></table>'
+    + '<table><tr><th>Player</th><td>' + closed('cell', 'Bench slot', ['Choose', 'Bench 1'][GAME.cell]) + '</td></tr><tr><th>Goalkeeper</th><td>' + closed('swap', 'Replace player, ' + GAME.man, GAME.man, ' data-fm-player-change="1"') + '</td></tr></table>'
     + '<p><button id="card" aria-expanded="false">Player card</button></p><div id="card-panel" class="fm-player-panel"></div><p><button id="other">Next</button></p>'
     + '<p><button id="p1" aria-haspopup="menu">Player A, Alt I for more info</button> <button id="p2" aria-haspopup="menu">Player B</button></p>'
     + '<p><button id="mark">Portal, Ctrl 1</button> <button id="go" data-fm-continue="1">Continue</button> <input id="name" aria-label="First name" value="one two three"> <input id="fixed" aria-label="Shortcut" value="one two three" readonly></p>'
@@ -48,7 +48,7 @@ var ANSWERS = {
   '/body': bodyHtml,
   '/dropdown/open': function (q) {
     if (REFUSE) { return 'That list is not available right now.'; }
-    return { db: entries(SIZES, GAME.db), menu: entries(['Set all', 'Clear'], -1), cell: entries(['Choose', 'Bench 1'], GAME.cell), some: entries(['Sell', 'Loan'], -1, [' disabled']), none: entries(['Sell', 'Loan'], -1, [' disabled', ' disabled']), one: entries(['Send'], -1), pay: entries(['Send'], -1), off: entries(['Euro', 'Pound'], 0), place: entries(COUNTRIES, 172, deeper(COUNTRIES)), sub: entries(['Rest', 'Role, submenu'], GAME.sub, ['', ' data-sub="1"']),
+    return { db: entries(SIZES, GAME.db), menu: entries(['Set all', 'Clear'], -1), cell: entries(['Choose', 'Bench 1'], GAME.cell), swap: entries(['3 of 5 substitutions left', 'Costa', 'Ramos'], -1, [' disabled']), some: entries(['Sell', 'Loan'], -1, [' disabled']), none: entries(['Sell', 'Loan'], -1, [' disabled', ' disabled']), one: entries(['Send'], -1), pay: entries(['Send'], -1), off: entries(['Euro', 'Pound'], 0), place: entries(COUNTRIES, 172, deeper(COUNTRIES)), sub: entries(['Rest', 'Role, submenu'], GAME.sub, ['', ' data-sub="1"']),
       long: entries(['Albania', 'Brazil'], GAME.far ? -1 : 0) + '<option data-more="1">Load more, showing 2 of 4</option>' }[q.get('id')];
   },
   '/dropdown/more': function () { return REFUSE ? 'That list is not available right now.' : '<option value="2">Chile</option><option value="3"' + (GAME.far ? ' selected' : '') + '>Denmark</option>'; },
@@ -59,7 +59,7 @@ var ANSWERS = {
     return entries(['Defender', 'Midfielder'], GAME.mark, GAME.shut);
   },
   '/dropdown/collapse': function () { return 'Submenu closed.'; },
-  '/dropdown/select': function (q) { if (q.get('id') === 'db') { GAME.db = Number(q.get('index')); return SIZES[GAME.db] + ' selected'; } if (q.get('id') === 'cell') { GAME.cell = Number(q.get('index')); } if (q.get('id') === 'sub') { GAME.sub = q.get('path') ? 1 : 0; } return 'Entry selected'; },
+  '/dropdown/select': function (q) { if (q.get('id') === 'db') { GAME.db = Number(q.get('index')); return SIZES[GAME.db] + ' selected'; } if (q.get('id') === 'cell') { GAME.cell = Number(q.get('index')); } if (q.get('id') === 'swap') { GAME.man = ['', 'Costa', 'Ramos'][q.get('index')]; return GAME.man + ' selected'; } if (q.get('id') === 'sub') { GAME.sub = q.get('path') ? 1 : 0; } return 'Entry selected'; },
   '/player/panel': function () { return '<p><select data-dd="1" data-player-sub="1" data-card="card" data-index="2" aria-label="Squad"><option selected>Squad</option></select></p>'; },
   '/teaminstructions/remotestate': function () { return 'idx:' + GAME.tir; },
   '/teaminstructions/set': function (q) { GAME.ti = Number(q.get('opt')); return 'ok'; },
