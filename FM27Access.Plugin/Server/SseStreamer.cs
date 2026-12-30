@@ -136,8 +136,8 @@ internal static class SseStreamer
     // Medical risk tabs likewise bind their empty/results branch after the
     // selected-tab state settles. Keep observing the actual foreground so an
     // official zero-player explanation cannot remain absent until F5.
-    // A team meeting or Quick Chat can finish the speaker's line after the
-    // settle window and then replace the manager's next actions on that card.
+    // A conversation can finish the speaker's line after the settle window
+    // and then replace the manager's next actions on that card.
     // These are treated like a loading screen: shape stays watched for the panel's
     // whole lifetime, so each asynchronous native change lands as
     // a restructure instead of waiting for the player to press F5.
@@ -146,7 +146,8 @@ internal static class SseStreamer
         for (int i = 0; i < set.Count; i++)
             if (set[i].Panel is VisualElement ve
                 && ve.name is PenaltyShootoutReader.PanelName or "OverviewPrototype" or "LoadGameBrowserFullscreen"
-                    or "MedicalCentreRiskAssessmentReport" or "TeamSpeakToDynamicCard" or "QuickChatDynamicCard")
+                    or "LoadGameBrowser" or "MedicalCentreRiskAssessmentReport" or "TeamSpeakToDynamicCard" or "QuickChatDynamicCard"
+                    or "PressConferenceCard" or "ContractNegotiationTool")
                 return true;
         return false;
     }
@@ -432,6 +433,7 @@ internal static class SseStreamer
                 IntPtr nativeEventMatch = eventWindow.Match;
                 Dictionary<string, string> snapshot = lastSnapshot;
                 long valuesReadAt = 0;
+                long screenReadAt = 0;
                 string shape = null;
                 var lobbySearch = lastLobbySearch;
                 var draftChoices = lastDraftChoices;
@@ -518,12 +520,15 @@ internal static class SseStreamer
                                     // guard below) rather than killing the game — the crashing gate still runs
                                     // on the /body render a real change triggers.
                                     var set = InteractivePanels.CurrentOrNull();
-                                    snap = LiveValues.Snapshot();
+                                    bool opening = NavigatorIndex.ReportOpening(set);
                                     valuesReadAt = NativeValueRevision.Next();
-                                    if (set == null) t = null;
+                                    if (set == null || opening) t = null;
                                     else
                                     {
                                         t = ServerText.ScreenToken(set);
+                                        screenReadAt = NavigatorIndex.ScreenObservation(t, valuesReadAt);
+                                        if (LiveValues.RenderedToken == null || ActionScreen.Matches(LiveValues.RenderedToken, t))
+                                            snap = LiveValues.Snapshot(set);
                                         lobbySearch = OnlineLobbySurface.ReadSearchState(set);
                                         draftChoices = ShuffleDraftSurface.ReadChoiceState(set);
                                         tacticWizardAction = ScreenWalker.ReadTacticWizardAction(set);
@@ -563,10 +568,9 @@ internal static class SseStreamer
                                     ServerText.LogBackground($"Match read failed: {ex.Message}");
                                 }
 
-                                // --- match header availability (isolated; gated on a live score line so
-                                // screens outside a match never pay the walk). Keep last-good on failure:
-                                // no spurious refresh, no lost baseline. ---
-                                try { hdr = s != null ? MatchWatcher.HeaderStateToken() : null; }
+                                // Some live match templates have no composed score line.
+                                // Use the engine gate for the pending changes notification.
+                                try { hdr = MatchBallLocation.CurrentMatch() != null ? MatchWatcher.HeaderStateToken() : null; }
                                 catch (Exception ex)
                                 {
                                     hdr = lastHeaderState;
@@ -865,7 +869,11 @@ internal static class SseStreamer
                 lastTacticWizardAction = tacticWizardAction;
                 if (token != null && token != lastToken)
                 {
-                    WriteSse(stream, $"event: screen\ndata: {ServerText.SseEscape(token)}\n\n");
+                    // A reconnect or recovery must always request a fresh body.
+                    // Only an observed transition can be covered by a later read.
+                    long screenAt = lastToken == null ? 0
+                        : PlayerNameRequests.NameObservation(lastToken, token, screenReadAt);
+                    WriteSse(stream, $"id: {screenAt}\nevent: screen\ndata: {ServerText.SseEscape(token)}\n\n");
                     EventLog.Record("screen", token);
                     lastToken = token;
                     // The client's /body refresh delivers fresh text for the new screen, so
@@ -929,6 +937,12 @@ internal static class SseStreamer
                                 stableTicks = 0;
                                 settleForced = false;
                             }
+                            else if (ComposedShape.CanDefer(CompanionComposeInFlight, settleDeadline - now))
+                            {
+                                // A history return may already be harvesting the destination.
+                                // Keep the forced check armed until its receipt is available.
+                                ServerText.LogBackground("forced restructure deferred: companion compose in flight");
+                            }
                             else
                             {
                                 // Guaranteed re-read after a navigation/step change, in case its content
@@ -963,7 +977,7 @@ internal static class SseStreamer
                                 settleSig = shape;
                                 stableTicks = 0;
                             }
-                            else if (CompanionComposeInFlight && settleDeadline - now > 600)
+                            else if (ComposedShape.CanDefer(CompanionComposeInFlight, settleDeadline - now))
                             {
                                 // The client is fetching this content RIGHT NOW; a restructure would
                                 // only make it fetch again. Hold the decision one tick (no emit, no

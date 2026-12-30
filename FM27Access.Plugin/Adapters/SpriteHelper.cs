@@ -73,10 +73,23 @@ internal static class SpriteHelper
         // FM27's compact weekly training tile draws Rest with an icon alone.
         // This observed asset family carries the same meaning at 2x/3x sizes.
         if (spriteName.StartsWith("training rest_", StringComparison.OrdinalIgnoreCase)) return "Rest";
+        // Only the Data Hub's own visible preferred-visualisation marker.
+        if (element.name == "StarIcon" && spriteName.StartsWith("star_large_", StringComparison.OrdinalIgnoreCase)
+            && element.parent?.parent?.TryCast<SI.Bindable.SIVisible>() is { name: "Preferred", Value: true } preferred
+            && preferred.parent?.parent?.name == "DataHubPreferredItem"
+            && preferred.parent.parent.parent?.name == "data-hub-pin-remapper")
+            return "Preferred visualisation";
+        if (element.name == "Icon" && spriteName.StartsWith("priority icon_", StringComparison.OrdinalIgnoreCase)
+            && ElementBridge.FindAncestorByTypeName(element, "DynamicItem")?.name == "DynamicEvent")
+            return "Priority";
         // Informative contract-type pictogram in the shared person report tile.
-        if (element.name is "ContractIcon" or "ContractImage"
-            && spriteName.StartsWith("contract-full-time_", StringComparison.OrdinalIgnoreCase))
-            return "Full-time contract";
+        if (element.name is "ContractIcon" or "ContractImage")
+        {
+            if (spriteName.StartsWith("contract-full-time_", StringComparison.OrdinalIgnoreCase))
+                return "Full-time contract";
+            if (spriteName.StartsWith("contract-part-time_", StringComparison.OrdinalIgnoreCase))
+                return "Part-time contract";
+        }
 
         // The shared fixture tile's result is an informative native sprite,
         // not its UXML identifier. Reuse the existing asset-word formatter,
@@ -167,23 +180,29 @@ internal static class SpriteHelper
     // unnamed portraits/decorative images must still be ignored.
     internal static bool IsFixturePlayerEvent(VisualElement element)
     {
-        if(element?.GetIl2CppType().Name!="SIImage")return false;
-        SI.Bindable.IReadOnlyNode node=null;
-        var ancestor=element.parent;
-        for(int depth=0;ancestor!=null&&depth<6;depth++,ancestor=ancestor.parent)
-            if((node=Server.BindingRecords.NodeOf(ancestor))!=null)break;
-        if(node==null)return false;
-        var value=Server.BindingRecords.FindNode(node,"Event",0);
-        if(value==null||Server.BindingRecords.NumberOf(Server.BindingRecords.ValueOf(value))==null)return false;
-        bool events=false;
-        for(int depth=0;ancestor!=null&&depth<20;depth++,ancestor=ancestor.parent)
+        if (element?.GetIl2CppType().Name != "SIImage") return false;
+        SI.Bindable.IReadOnlyNode node = null;
+        var ancestor = element.parent;
+        for (int depth = 0; ancestor != null && depth < 6; depth++, ancestor = ancestor.parent)
+            if ((node = Server.BindingRecords.NodeOf(ancestor)) != null) break;
+        if (node == null) return false;
+
+        // Most images are outside the ratings list. Only enumerate a binding's
+        // children once the same owner and list bounds have been established.
+        bool events = false;
+        for (int depth = 0; ancestor != null && depth < 20; depth++, ancestor = ancestor.parent)
         {
-            if(ancestor.GetIl2CppType().Name=="StreamedObjectList")
+            if (ancestor.GetIl2CppType().Name == "StreamedObjectList")
             {
-                if(!events&&ancestor.name!="PlayerEvents")return false;
-                events=true;
+                if (!events && ancestor.name != "PlayerEvents") return false;
+                events = true;
             }
-            if(ancestor.name=="PlayerRatings")return events;
+            if (ancestor.name == "PlayerRatings")
+            {
+                if (!events) return false;
+                var value = Server.BindingRecords.FindNode(node, "Event", 0);
+                return value != null && Server.BindingRecords.NumberOf(Server.BindingRecords.ValueOf(value)) != null;
+            }
         }
         return false;
     }

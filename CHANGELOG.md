@@ -8,6 +8,118 @@ Version 0.1.0 is the first public release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+### Added
+
+- Installer 1.0.5 adds **Donate** before **Close** in all 20 languages.
+  Donations are optional and help pay for AI tools used in development.
+  FM27 Access will always be free and open source. The user guide also
+  includes the donation link. [Donate on Ko-fi](https://ko-fi.com/leoguima)
+
+### Performance
+
+- Squad and the Player Database open faster. Large tables reuse data as
+  rows load, and the Companion avoids repeated reads when moving between
+  screens, opening messages or returning through history.
+- Search prepares the list while you type and shows results when the game
+  has loaded the current choices.
+
+### Fixed
+
+- Tactical instructions use their own titles. Youth negotiations identify
+  part-time contracts. Loan, transfer clause and load-game selectors name
+  the player or save, and clause rows wait for their club names.
+- The pre-match standings read as a table with club links. Interviews name
+  the club, live standings confirm the chosen stage, and match previews
+  announce the referee's cards and the printed forecast percentages.
+- The Data Hub identifies preferred charts and reads team statistics,
+  league ranks and player comparisons. Back restores the player link
+  inside a reopened chart.
+- Competition controls identify their division. Unscheduled fixtures keep
+  the scheduling notice. Injury summaries and homegrown status read the
+  written figures once. Match, competition and report artwork no longer
+  interrupts the corresponding captions.
+
+- Training change messages open faster. Each weekly preview and its
+  session editor announce the weekday and full date across month boundaries.
+- Set-piece instructions support keyboard moves between categories in
+  tactics and during matches, including moves into an empty category.
+  The selected preview side and updated instructions follow the game.
+- Match mentality changes can be confirmed while the game displays pending
+  instructions. Press interviews and contract talks refresh when a new
+  question, reply or exit action appears.
+- Contract bonuses identify the amount and threshold together. The
+  negotiability and removal controls identify the bonus they affect.
+- Squad numbers and reserve-team availability menus identify the player.
+  Youth lineups include the assigned positions. Training traits and calendar
+  competitions keep their written captions without repeated artwork.
+
+- Player Database opens with fewer repeated table reads. The Companion
+  checks the player's record before selection, retains the page when
+  names arrive and waits for the native effectiveness value to bind.
+- Outside matches, the Companion skips the playback controller search when
+  the game reports no match. It also reads fewer native control properties
+  when building screens and updating live values.
+- Squad opens faster from the Portal and Calendar. The Companion waits for
+  the selected team and its ability ratings, reads the title bar as the
+  table finishes loading and avoids repeated reads of the same report.
+
+- The Companion reads button names and descriptions together. Live updates
+  reuse the current panel selection for player and team names and look up
+  calendar details and menu values directly.
+
+- The Companion spends less time checking panels and streamed tables
+  during screen updates. Opening messages and navigating history reuse
+  the current history read. Calendar navigation looks up the relevant tabs
+  directly in the game.
+
+- The Companion reads button states once per label and resolves panel
+  titles when needed. A delayed navigation reply can use the completed
+  destination already on screen, avoiding another full refresh.
+
+- Large tables refresh faster in the Portal, Calendar and player database.
+  The Companion checks each row's readiness while collecting its values.
+
+- Opening a message now checks the reading pane sooner and avoids a second
+  read when the game reports the same completed message. Focus goes directly
+  to the new text, including when two messages use the same reading pane.
+
+- Back and Forward now combine overlapping screen updates while the game
+  restores the destination. Late names and controls still trigger a refresh.
+
+- Searchable lists show results as soon as the game binds the current
+  choices. Reopening a verified search after Escape restores its results.
+  Enter and Down can highlight the first result while the search is running.
+  The first keystroke now prepares the list during the typing pause.
+
+- The Arrange Friendly form now exposes a main landmark for screen reader
+  navigation and keeps the native title as its only level-one heading.
+
+- Calendar selections in friendly fixtures, holiday planning and other date
+  fields now follow the game's live month and date updates. A delayed selection
+  finishes before a subsequent button activation.
+
+- Dropdowns with a readable value now confirm as soon as the game updates
+  the field and allow extra time for slower updates. Searchable lists keep
+  one selection in progress and respect focus moved with Tab.
+
+- Live substitutions in Your Squad and Tactics now check the player in the
+  selected position before announcing success. Confirm Changes and Alt+P
+  wait for that check. The replacement control names the outgoing player,
+  and the match header shows pending changes with their edit and cancel actions.
+- Recruitment Focus now shows one focus per table row. In NVDA browse mode,
+  use Ctrl+Alt+Up or Down to read through the focuses without changing the
+  selection. Each Edit and Complete button identifies its focus.
+- The top press conference button now opens the invitation when the game
+  selects it in Messages. You can attend or resume the conference from there.
+
+### Updating
+
+Close Football Manager and the Companion. Accept the installer update to
+**1.0.5** if prompted. Choose **Check for updates**, select **FM27 Access
+0.10.0** and choose **Update**.
+
 ## [0.9.0] - 2026-12-20
 
 ### Fixed
@@ -487,6 +599,7 @@ the same date. The mod package, its source archive and its 0.1.0 tag are unchang
   remains unresolved.
 
 [Unreleased]: https://github.com/leoguimaoficial/Football-Manager-2027-Access/commits/main
+[0.10.0]: https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/tag/v0.10.0
 [0.9.0]: https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/tag/v0.9.0
 [0.8.1]: https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/tag/v0.8.1
 [0.8.0]: https://github.com/leoguimaoficial/Football-Manager-2027-Access/releases/tag/v0.8.0

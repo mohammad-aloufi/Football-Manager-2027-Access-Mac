@@ -10,6 +10,8 @@ function create(realRefresh=false){
  const context={FM:{},Date:class extends Date{static now(){return now;}},setTimeout(fn,delay){const id=++sequence;timers.set(id,{fn,at:now+delay});return id;},clearTimeout(id){timers.delete(id);}};
  vm.runInNewContext(source.slice(start,end+3),context,{filename:'production-app-core.js'});
  const core=context.FM.core;core.historyIndex=8;if(!realRefresh)core.refresh=()=>{reads++;core.refreshing=true;};core.say=t=>feedback.push(t);core.clog=t=>logs.push(t);
+ context.hasMenu=token=>token.includes('menu:');
+ context.hasMsgView=token=>token.includes('msgview:');
  return{context,core,timers,feedback,logs,get reads(){return reads;},advance(value){now=value;},land(index=7){core.historyIndex=index;core.historyReady=true;core.refreshing=false;const waiters=core.historyWaiters;core.historyWaiters=[];waiters.forEach(f=>f());},expire(){for(const[id,timer]of timers)if(timer.at<=now){timers.delete(id);timer.fn();}}};
 }
 test('confirmed menu opens stay silent and failed menu opens remain audible',()=>{
@@ -17,6 +19,116 @@ test('confirmed menu opens stay silent and failed menu opens remain audible',()=
  assert.equal(s.core.actResult('Opened menu'),false);
  assert.equal(s.core.actResult('That menu is unavailable in the current context.'),true);
  assert.deepEqual(s.feedback,['That menu is unavailable in the current context.']);
+});
+
+test('only a complete later read covers an earlier queued native screen event',()=>{
+ for(const reason of ['covered','newer','unknown','provisional','different names','structure','hard','neutral','history','menu','message']){
+  const {core}=create();
+  const token='report\x1fnames:3';
+  const body={t:token,readAt:120};
+  Object.assign(core,{historyReady:true,pending:true,pendingScreen:token,screenEventAt:100});
+  if(reason==='newer')core.screenEventAt=130;
+  if(reason==='unknown')core.screenEventAt=0;
+  if(reason==='provisional')body.readAt=0;
+  if(reason==='different names')core.pendingScreen='report\x1fnames:4';
+  if(reason==='structure')core.pendingScreen=null;
+  if(reason==='hard')core.pendingHard=true;
+  if(reason==='neutral')core.pendingNeutral=true;
+  if(reason==='history')core.historyReady=false;
+  if(reason==='menu'||reason==='message'){
+   body.t+=reason==='menu'?'\x1fmenu:open':'\x1fmsgview:open';
+   core.pendingScreen=body.t;
+  }
+  core.acknowledgeScreen(body,true,false,false);
+  assert.equal(core.pending,reason!=='covered',reason);
+ }
+});
+
+test('a report that includes a newer name covers the earlier arrival and its delayed answer once',()=>{
+ for(const first of ['report','report\x1fnames:2']){
+  const {core,context}=create();
+  context.FMTOKEN='report\x1fnames:3';
+  Object.assign(core,{historyReady:true,pending:true,pendingScreen:first,screenEventAt:90});
+  core.acknowledgeScreen({t:context.FMTOKEN,readAt:120},true,false,false);
+  assert.equal(core.pending,false);
+  assert.equal(core.consumeScreenEvent(context.FMTOKEN,110),true);
+  assert.equal(core.consumeScreenEvent(context.FMTOKEN,110),false);
+ }
+});
+
+test('a newer name cannot cover a different owner or a later screen observation',()=>{
+ for(const [queued,at] of [['other\x1fnames:2',90],['report\x1fnames:2',120],['report\x1fnames:4',90]]){
+  const {core}=create();
+  Object.assign(core,{historyReady:true,pending:true,pendingScreen:queued,screenEventAt:at});
+  core.acknowledgeScreen({t:'report\x1fnames:3',readAt:120},true,false,false);
+  assert.equal(core.pending,true);
+ }
+});
+
+test('a delayed screen transition is consumed once, with exact token and earlier native observation',()=>{
+ for(const at of [0,100,120,150,NaN]){
+  const {core,context}=create();
+  context.FMTOKEN='report';
+  core.historyReady=true;
+  core.screenEventOwner='old';
+  core.acknowledgeScreen({t:'report',readAt:120},true,false,false);
+  assert.equal(core.consumeScreenEvent('report',at),at===100);
+  assert.equal(core.consumeScreenEvent('report',100),false);
+ }
+});
+
+test('same-owner updates and later unrelated events cannot consume a pending screen',()=>{
+ const {core,context}=create();
+ context.FMTOKEN='report';
+ core.historyReady=true;
+ core.acknowledgeScreen({t:'report',readAt:120},false,false,false);
+ assert.equal(core.consumeScreenEvent('report',100),false);
+ core.acknowledgeScreen({t:'report',readAt:120},true,false,false);
+ assert.equal(core.consumeScreenEvent('other',100),false);
+ assert.equal(core.consumeScreenEvent('report',105),false);
+});
+
+test('an acknowledged fixed destination can cover its delayed command reply only after the native arrival',()=>{
+ const {core,context}=create();
+ context.FMTOKEN='report';
+ Object.assign(core,{historyReady:true,screenEventRevision:3,screenEventAt:100,screenEventOwner:'report'});
+ core.acknowledgeScreen({t:'report',readAt:120},true,false,false);
+ assert.equal(core.navigationDelivered('old',2),true);
+ assert.equal(core.navigationDelivered('old',3),false);
+ assert.equal(core.navigationDelivered('report',2),false);
+ core.pending=true;
+ assert.equal(core.navigationDelivered('old',2),false);
+ core.pending=false;
+ core.screenEventAt=130;
+ assert.equal(core.navigationDelivered('old',2),false);
+ core.screenEventAt=100;
+ core.acknowledgeScreen({t:'report',readAt:0},false,false,false);
+ assert.equal(core.navigationDelivered('old',2),false);
+});
+
+test('a delayed shortcut reply joins the active destination read without masking a provisional result',()=>{
+ for(const readAt of [0,90,120]){
+  const {core,context}=create(true);
+  context.FMTOKEN='report\x1fnames:4';
+  Object.assign(core,{historyReady:true,screenEventRevision:4,screenEventOwner:'report',refreshing:true});
+  core.consumeScreenEvent(context.FMTOKEN,100);
+  core.refreshNavigation('origin',3);
+  assert.equal(core.pendingScreen,context.FMTOKEN);
+  core.acknowledgeScreen({t:context.FMTOKEN,readAt},false,false,false);
+  assert.equal(core.pending,readAt!==120);
+ }
+});
+
+test('an active structural read cannot be replaced by a shortcut notification',()=>{
+ const {core,context}=create(true);
+ context.FMTOKEN='report';
+ Object.assign(core,{historyReady:true,screenEventRevision:4,screenEventOwner:'report',refreshing:true});
+ core.consumeScreenEvent(context.FMTOKEN,100);
+ core.refresh(false,true);
+ core.refreshNavigation('origin',3);
+ core.acknowledgeScreen({t:context.FMTOKEN,readAt:120},true,false,false);
+ assert.equal(core.pending,true);
+ assert.equal(core.pendingScreen,null);
 });
 
 test('live condition updates keep the same text node and skip an unchanged value', () => {
@@ -222,6 +334,25 @@ test('a history return already focused by the body commit consumes its handoff w
  s.core.historyFocus={key:s.core.historyKey(8,'123'),id:'origin'};
  s.core.restoreHistoryFocus();assert.equal(s.core.historyFocus,null);
 });
+test('returning to a rebound overlay preserves the exact history link instead of focusing its heading',()=>{
+ const s=create(),start=source.indexOf('FM.dialog = {'),end=source.indexOf('\n};',start);
+ vm.runInNewContext(source.slice(start,end+3),s.context);
+ const dialog=s.context.FM.dialog,link={id:'player-link'};
+ const heading={setAttribute(){},focus(){s.context.document.activeElement=this;}};
+ s.context.FMTOKEN='123#binding:2';
+ const overlay={getAttribute:name=>name==='data-fm-native-overlay'?s.context.FMTOKEN:null,contains:el=>el===link};
+ s.context.document={activeElement:link,querySelector:()=>overlay,getElementById:()=>heading};
+ dialog.state={key:'123#binding:2'};
+ dialog.pending=dialog.state.key;
+ s.core.historyFocus={key:s.core.historyKey(8,'123#binding:1'),id:link.id};
+ dialog.afterRefresh();s.core.restoreHistoryFocus();
+ assert.equal(s.context.document.activeElement,link);
+ assert.equal(s.core.historyFocus,null);
+ assert.equal(dialog.pending,null);
+ dialog.pending=dialog.state.key;
+ dialog.afterRefresh();
+ assert.equal(s.context.document.activeElement,heading);
+});
 test('an unrealized or hidden history target retains its pending exact return',()=>{
  const s=create(),body={};const hidden={focus(){}};
  s.context.FMTOKEN='123';s.context.document={body,activeElement:body,getElementById:()=>hidden};
@@ -313,6 +444,85 @@ test('an expired, cancelled or non-forward native return cannot overwrite a newe
  assert.equal(s.core.confirmNativeArrival(4),null);assert.equal(s.core.confirmNativeArrival(3),null);
  s.advance(25001);assert.equal(s.core.confirmNativeArrival(5),null);s.core.nativeReturn=null;s.advance(0);assert.equal(s.core.confirmNativeArrival(5),null);
  assert.equal(s.core.historyTarget(4,token,''),'new-choice');
+});
+
+test('only a confirmed destination can satisfy a queued screen event', () => {
+ const {core} = create(true);
+ core.historyMove = {from: 8, direction: 'back', fromKey: '8|123'};
+ core.refreshing = true;
+ const token = '456#binding:1\x1fnames:4';
+ core.refreshOrDefer(false, token);
+ core.acknowledgeHistoryScreen({t: token, history: null});
+ assert.equal(core.pending, true);
+ core.acknowledgeHistoryScreen({t: token.replace('names:4', 'names:3'), history: 7});
+ assert.equal(core.pending, true);
+ core.acknowledgeHistoryScreen({t: token, history: 7});
+ assert.equal(core.pending, false);
+ assert.equal(core.pendingScreen, null);
+});
+
+test('a matching history response preserves other refreshes and newer input', () => {
+ const {core} = create(true);
+ const body = {t: '456', history: 7};
+ core.historyMove = {from: 8, direction: 'back', fromKey: '8|123'};
+ core.refreshing = true;
+ core.refreshOrDefer(false, body.t);
+ core.refreshOrDefer(true);
+ core.acknowledgeHistoryScreen(body);
+ assert.equal(core.pending, true);
+ assert.equal(core.pendingScreen, null);
+ core.pending = false;
+ core.refreshOrDefer(false, body.t);
+ core.historyMove = null;
+ core.acknowledgeHistoryScreen(body);
+ assert.equal(core.pending, true);
+});
+
+for (const direction of ['back', 'forward']) {
+ test('one final history read coalesces the command and native updates for ' + direction, async () => {
+  const {core} = create(true);
+  core.historyReady = true;
+  const refresh = core.refresh;
+  const reads = [];
+  core.refresh = function (hard, neutral) {
+   if (core.historyMove?.inFlight) return refresh(hard, neutral);
+   reads.push([hard, neutral]);
+  };
+  let finish;
+  const reply = new Promise(resolve => finish = resolve);
+  const work = core.historyCommand(direction, () => reply.then(() => core.refresh()));
+  await Promise.resolve();
+  core.refreshOrDefer(true);
+  core.refresh(true, true);
+  assert.deepEqual(reads, []);
+  assert.equal(core.pending, true);
+  finish();
+  await work;
+  assert.deepEqual(reads, [[true, false]]);
+  assert.equal(core.pending, false);
+  assert.equal(core.historyMove.inFlight, false);
+ });
+}
+
+test('cancelling a history handoff releases a deferred screen update without reviving focus', async () => {
+ const {core} = create(true);
+ core.historyReady = true;
+ const refresh = core.refresh;
+ let reads = 0;
+ core.refresh = function (hard, neutral) {
+  if (core.historyMove?.inFlight) return refresh(hard, neutral);
+  reads++;
+ };
+ let finish;
+ const work = core.historyCommand('back', () => new Promise(resolve => finish = resolve));
+ await Promise.resolve();
+ core.refreshOrDefer();
+ core.historyMove = null;
+ finish();
+ await work;
+ assert.equal(reads, 1);
+ assert.equal(core.historyMove, null);
+ assert.equal(core.pending, false);
 });
 
 function openingRefresh(){const context={FM:{msgview:{opening:1}}};vm.runInNewContext(source.slice(start,end+3),context);return context.FM.core;}

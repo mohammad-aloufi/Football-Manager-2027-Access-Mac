@@ -7,4 +7,12 @@ internal readonly record struct NativeBindingReadiness(int ObservedBindings, int
 {
     internal int PendingRowCells => ObservedBindings == 0 ? 1 : PendingBindings;
     internal bool OptionalContentPending => PendingBindings > 0;
+
+    internal static bool StarValuePending(bool bound, bool ready, int mapped, int raw, bool scaleLoaded)
+        => bound && (!ready || (mapped < 0 && raw >= 0 && !scaleLoaded));
+
+    internal static bool ValidTacticalScore(float score) => float.IsFinite(score) && score >= 0f && score <= 100f;
+
+    internal static bool ValidTacticalRange(float min, float max)
+        => ValidTacticalScore(min) && ValidTacticalScore(max) && min <= max;
 }

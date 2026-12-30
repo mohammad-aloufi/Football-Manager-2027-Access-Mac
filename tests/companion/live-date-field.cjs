@@ -4,7 +4,12 @@ const {default:AxeBuilder}=require('@axe-core/playwright');
 (async()=>{
  const c=await require('./original-client.cjs')({networkDiagnostics:true}),{page,poll,settled,activate}=c;
  const checks=[],audits=[],controlled=[];let original,id,origin;
- async function audit(name){const a=await new AxeBuilder({page}).analyze();audits.push({name,violations:a.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}))});assert.deepEqual(a.violations,[]);}
+ async function audit(name){
+  const a=await new AxeBuilder({page}).analyze();
+  const violations=a.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)}));
+  audits.push({name,violations});
+  assert.deepEqual(violations,[]);
+ }
  const date=()=>page.locator('button[onclick^="fmdate("]');
  async function open(){await date().focus();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/date/cal');response.catch(()=>{});await page.keyboard.press('Enter');const r=await response;assert.equal(r.status(),200);assert.ok((await r.text()).startsWith('<'));await poll(()=>page.locator('[data-cal-grid]').count(),'actual calendar');}
  async function pickDay(day){await page.locator('[data-day="'+day+'"]:not([data-dis])').focus();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/date/set');response.catch(()=>{});await page.keyboard.press('Enter');const t=await(await response).text();assert.match(t,/^Set to /);await settled();await poll(()=>page.evaluate(id=>document.activeElement?.id===id,id),'date origin after apply');return t;}
@@ -14,9 +19,20 @@ const {default:AxeBuilder}=require('@axe-core/playwright');
   origin=await page.getByRole('button',{name:'Marcar Amigável',exact:true}).getAttribute('id');await activate(page.locator('#'+origin));
   await poll(()=>date().count(),'native friendly draft');await settled();id=await date().getAttribute('id');original=await date().innerText();
   assert.equal(await page.getByRole('heading',{level:1,name:'Marcar amigável',exact:true}).evaluate(e=>e===document.activeElement),true);
-  assert.equal(await page.locator('main').count(),1);assert.equal(await page.getByRole('dialog').count(),0,'An ordinary native card is not an answer dialog');
+  const main=page.locator('#fmroot > main[data-fm-native-overlay]');
+  assert.equal(await page.getByRole('main').count(),1);
+  assert.equal(await main.count(),1);
+  assert.equal(await main.getAttribute('aria-label'),null);
+  assert.equal(await main.getAttribute('aria-labelledby'),null);
+  assert.equal(await main.getByRole('heading',{level:1}).count(),1);
+  assert.equal(await main.getByRole('button',{name:'Cancelar',exact:true}).count(),1);
+  assert.equal(await main.getByRole('button',{name:'Confirmar',exact:true}).count(),1);
+  assert.equal(await page.locator('#fmnav-tree').count(),0);
+  assert.equal(await page.getByRole('dialog').count(),0,'An ordinary native card is not an answer dialog');
   assert.equal(await date().getAttribute('aria-label'),'Data: '+original);assert.equal(await page.getByRole('button',{name:'Confirmar',exact:true}).isDisabled(),true,'No opponent is selected');
+  await audit('Friendly draft before opening the calendar');
   await open();const selected=await page.evaluate(()=>document.activeElement?.getAttribute('data-day'));
+  assert.equal(await main.getByRole('grid').count(),1);
   await page.evaluate(()=>FM.core.refresh(false,true));await settled();assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-day')),selected);
   assert.equal(await page.evaluate(()=>FM.core.dd),id);await audit('Native friendly date calendar');
   const monthBefore=await page.locator('[data-cal]').evaluate(e=>[Number(e.dataset.cy),Number(e.dataset.cm)]);
@@ -29,7 +45,7 @@ const {default:AxeBuilder}=require('@axe-core/playwright');
   }
   checks.push('Native controller-provided next/previous month targets are navigable by keyboard and retain real enabled days; returns to the original month without applying a date');
   await page.keyboard.press('Escape');await settled();assert.equal(await page.evaluate(()=>document.activeElement?.id),id);assert.equal(await page.locator('[data-cal-grid]').count(),0);
-  checks.push('Actual card title/landmark, native date label, selected day and neutral refresh; Escape restores the disclosure and releases deferred updates');
+  checks.push('Actual card title, native date label, selected day and neutral refresh; Escape restores the disclosure and releases deferred updates');
   await open();const days=await page.locator('[data-day]:not([data-dis])').evaluateAll(es=>es.map(e=>Number(e.getAttribute('data-day'))));
   const alternative=days.find(d=>String(d)!==selected);assert.ok(alternative,'This draft needs two actual available dates');
   const [od,om,oy]=original.split('/').map(Number),changed=String(alternative).padStart(2,'0')+'/'+String(om).padStart(2,'0')+'/'+oy;
@@ -52,8 +68,44 @@ const {default:AxeBuilder}=require('@axe-core/playwright');
   await poll(()=>page.evaluate(()=>!FM.core.dd&&!FM.date.openId&&!FM.core.refreshing),'lost date response recovery');await observe(changed);assert.equal(await page.evaluate(()=>document.activeElement?.id),id);
   await page.unroute('**/date/set?*');controlled.push({route:'/date/set',kind:'native execution then lost reply',count:executed});await open();await pickDay(od);await observe(original);
   checks.push('A date execution with lost reply runs once, reports uncertainty, observes the actual changed date, and permits explicit inverse restoration');
+  await open();
+  const requests = [];
+  const watch = request => requests.push(new URL(request.url()).pathname);
+  page.on('request',watch);
+  let finish, held = false;
+  const gate = new Promise(resolve => finish = resolve);
+  await page.route('**/date/set?*', async route => {
+    const response = await route.fetch();
+    held = true;
+    await gate;
+    await route.fulfill({response});
+  });
+  try {
+    await page.locator('[data-day="'+alternative+'"]:not([data-dis])').press('Enter');
+    await poll(()=>held,'held date selection');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button',{name:'Cancelar',exact:true}).press('Enter');
+    await new Promise(resolve => setTimeout(resolve,1200));
+    assert.equal(requests.filter(r=>r==='/date/set').length,1);
+    assert.ok(!requests.includes('/activate'));
+    finish();
+    await poll(()=>page.evaluate(()=>!FM.date.committing && !FM.core.dd),'confirmed date');
+    await poll(()=>page.evaluate(id=>document.activeElement?.id===id,origin),'exact Agenda origin');
+    assert.equal(requests.filter(r=>r==='/activate').length,1);
+  } finally {
+    finish();
+    await page.unroute('**/date/set?*');
+    page.off('request',watch);
+  }
+  checks.push('A 1.2 s delayed reply survives Escape and Enter and releases one queued Cancel');
+  await activate(page.locator('#'+origin));
+  await poll(()=>date().count(),'new friendly draft');
+  await settled();
+  id=await date().getAttribute('id');
   await open();await activate(page.getByRole('button',{name:'Cancelar',exact:true}));await poll(()=>page.evaluate(id=>document.activeElement?.id===id,origin),'exact Agenda origin after cancellation');
-  assert.equal(await page.evaluate(()=>FM.core.dd),null);assert.equal(await date().count(),0);checks.push('Native Cancel while the calendar is open closes the draft and restores the exact Agenda opener; no fixture submitted');
+  assert.equal(await page.evaluate(()=>FM.core.dd),null);assert.equal(await date().count(),0);
+  assert.equal(await main.count(),0);checks.push('Native Cancel while the calendar is open closes the draft and restores the exact Agenda opener; no fixture submitted');
   const portal=page.locator('#fmnav-tree [role=treeitem][data-uid="989379584"]').first(),search=page.getByRole('textbox',{name:'Search all screens',exact:true});
   await search.fill(await portal.locator(':scope > span').textContent());await portal.focus();const navigation=page.waitForResponse(r=>new URL(r.url()).pathname==='/navigator/go');navigation.catch(()=>{});await page.keyboard.press('Enter');assert.match(await(await navigation).text(),/^Opening /);await poll(()=>page.getByRole('heading',{name:'Portal',exact:true}).count(),'native Portal restoration');await search.fill('');await settled();
   assert.deepEqual(c.errors,[]);assert.equal(c.requestFailures.length,1,'Only the explicitly lost date response is aborted');assert.equal(c.requestFailures[0].path,'/date/set');assert.equal(c.network.failures.length,1);

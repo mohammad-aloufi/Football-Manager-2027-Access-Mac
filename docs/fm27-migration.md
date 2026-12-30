@@ -1,4 +1,234 @@
+## Career labels and analysis cards
+
+Read the localized dynamiccardtitle from GenericDynamicCard. The same
+option can belong to several tactical instructions. Use the actual contract
+sprite and the active Data Hub Preferred branch for their icon meanings.
+The competition and continent headers pair their maps with separate native
+links. Preserve the links, including the World button. Only omit an
+unscheduled start-date fragment when the native date is missing, both
+schedule flags are false and the scheduling notice is present.
+
+The pre-match short standings row has a crest and ClubText in one Team
+component. Keep its original action, row and native statistics. The tunnel
+interview's TeamInfo can use a matching ClubName in the report. LiveTableCard
+uses a different caption for the selected stage in its menu. Check both
+the selected value and the native write-back record for the same Stage
+and Name. In RecruitmentClausesCard the radio selects the player in
+FrameLeft. A pending club name uses the bounded streamed-row settle path.
+
+Read the Data Hub's plotted points from their current chart keys. Require
+agreement across the team highlights and match the subject's UniqueId to
+the header. OnThePitchSpiderGraphCard can plot the comparison first.
+Match every axis and both bounded series before using the original subject
+and comparison values. When Back recreates the chart overlay, keep a
+history target already focused inside the matching overlay.
+
+## Career screens and live tactics
+
+FM27 uses a separate FMDropTarget around the assignment list in both
+OnThePitchSetPiecesTool and MatchSetPiecesTool. Resolve the current category
+from that wrapper and use the visible EmptyCategoryDropTarget for an empty
+list. Check the native drag operation and the changed destination header.
+Keep category references scoped to the panel and frame. Read the selection
+from the active segment style or visible tick. A change of scenario, delivery
+or preview side can replace the instructions in place.
+
+The match header's PendingChangesSwitch hides the mentality dropdown and
+clears its binding key when a change is queued. Capture the original Match
+identity and selection before dispatch. The alternate read requires the same
+dropdown, a visible pending branch, the same Match and a true pending flag.
+Check the retained one-based PropertyValue and localized DisplayValue against
+the requested choice. Visible dropdowns use the ordinary binding check.
+
+For dated training previews, read each bound cell's GameDate and weekday
+after matching its native day caption. Keep the weekday search inside the
+weekly block and skip the subtree already searched. This avoids traversing
+the entire inbox for each week. Keep the existing undated editor path.
+
+Contract add-ons have separate lock, value and removal branches. Group
+only siblings in the same native wrapper. A paired value uses its partner
+as context. Refresh those labels when the add-on changes. Observe the
+conversation bubbles, answer context and exit branch in press conferences
+and contract talks so recycled buttons receive fresh handles.
+
+Use the row's selection label for squad numbers and the two availability
+tables in the message. Preserve the read-only RoleName in another team's
+lineup. Suppress a training trait or competition image only with its own
+visible caption. The priority event uses its native sprite family.
+
+## Player Database arrival and selection
+
+Steam exposes PlayerSearchReport with OverviewTitleBar and a single
+visible playertable. Use the shared report arrival check for this subtab.
+Harvest the grid first and walk its surrounding controls on the render
+frame. PlayerRecommendations can bind during the harvest. Request its
+visible flag's name through the normal adapter on the first sweep. Before
+attaching rows, compare the native table pointer, path, selection mode
+and headers. Recheck the report and title bar owners. Other layouts retain
+the ordinary streamed walk.
+
+The native name callback orders its own notification. A complete body
+can cover an earlier screen observation with a lower name revision for
+the same owner. Consume only the matching delayed event once. Retain page
+position across name revisions and reset it on a real owner change.
+
+Use the known total for a paged reader's one-past-page probe. Unpaged
+tables still need the actual probe. A scroll checks realization and the
+subsequent sweep checks readiness. A missing model keeps the reader's
+poll path. Reuse the classifier's text observation without caching empty
+text. For selection, validate the actual realized row, its record and its
+bindings on each required frame. The database announcement needs only
+the live name and detail cells after the native selection count changes.
+
+The visible tactical effectiveness SIStepper needs a ready binder, its
+100-point scale and a valid score or range. Keep the game's translated
+unknown caption for the unscouted template. The first ready row can
+resume a sweep, with each row still checked individually.
+
+## Shared screen and match reads
+
+The match check, touch sampler and audio readers share the current Unity
+frame's scene lookups. Cache a successful lookup, including an empty result,
+only for that frame. The ball and possession readers require a match before
+looking for playback. The sampler retains its controller-first retry and
+the existing backoff. Keep the audio cadence for match entry and playback.
+
+Generic control rendering reads the properties needed by each role. Reuse
+the observed state for disabled checks and keep the revision alongside the
+native value it describes. Live values check stale sources and message
+subject recovery in one pass, dropping detached markers before recording
+recovery. Identical valid action tokens bypass name-segment parsing.
+
+## Squad arrival and streamed ratings
+
+The game can keep the outgoing report visible after OpenSubtabEvent. For
+TeamSquadReport, observe the actual native subtab and team object before
+harvesting. Release the bounded wait for an overlay or a newer request.
+The first confirmed observation orders the matching screen event. Live
+values retain their own revision and belong to the body that registered them.
+
+OverviewTitleBar can finish binding QuickFlick during the squad harvest.
+Walk it in the final render dispatch after checking both panel pointers.
+Include the title in the full signature and compare the report against
+its earlier projected signature. Cursor restoration and occurrence counts
+use the same profile visibility as ordinary navigation.
+
+The two star callbacks and the scale asset can arrive independently. A
+nonnegative raw rating with an unmapped value and no loaded scale is pending.
+Keep genuine zero ratings. Resume the sliced sweep when the first pending
+row is ready. Remaining rows retain their own checks and stall budget.
+
+## Live labels and calendar bindings
+
+Ordinary buttons expose a single live text read to DisplayText. Keep the
+profile rename, the description cutoff, announcement fallback and state
+order. Specialized adapters retain their own caption and description readers.
+Use a descendant-only native query for named dropdown fields and reuse the
+same field when reading its secondary value.
+
+Calendar icons resolve the requested property through the native identifier
+registry and check its name. Use the enumerated record when the registry
+cannot resolve the identifier. Entity names share the current interactive
+set for one render or value snapshot. Keep binding keys, language and exact
+reference checks. A streamed yield starts a new observation.
+
+## Panel selection and streamed screen checks
+
+Build the native panel index once per selection. The first visible, active,
+non-loading instance of a panel ID determines interactivity. The first
+non-closing navigation entry for its exact pointer determines whether it
+reaches the foreground. Keep original layer membership by pointer before
+merging FM27 title and body layers. Rebuild after each dispatch or native
+action.
+
+The final streamed check collects both signatures in one traversal. A table
+root belongs to both. Recycled descendants belong to the full signature.
+The walk signature includes the stable results header where applicable.
+Compare that signature against the earlier walk to detect late changes.
+
+Use the same visible grid and matching button binding for tab navigation
+and history restoration. Reuse the history read used for reconciliation
+within a single operation. Read again after a command or a transition.
+
+## Screen observations and control state
+
+Interactive set selection uses native ownership, visibility and geometry.
+Resolve the caption only for a rendered section or explicit report. Use
+one state read per button label, including warning, selection, lock and
+ARIA. Query named descendants in Unity and preserve the original exclusion
+of the root. Each read observes the current binding.
+
+Screen notifications carry the native observation order in their SSE id.
+An initial connection or recovery uses zero and always refreshes. A
+complete companion body with a validated history index carries the order
+of its initial walk. Capture cursor provenance in the rendering dispatch.
+A fixed destination can satisfy an earlier notification or a delayed
+shortcut reply only for the matching token and a confirmed arrival.
+Keep later notifications, provisional bodies, structural and hard reads,
+and the dedicated history and modal focus paths.
+
+## Streamed table harvesting
+
+The shared table reader now observes pending cells while harvesting ready
+rows in slices, including after native scrolling. Each pending index keeps
+its first count. The most recently observed new index gets the full stall
+window before the reader checks the counts again. A changed row count
+restarts the observations. The attachment check shares the row-count
+dispatch, and matching headers share the footer dispatch. Keep the native
+record checks, bounded retries and 50-row paging.
+
+## Message opening
+
+The native row command checks the active flip page at 16 ms intervals
+between Unity dispatches. The frame, owner, NewsItem, subject and deadline
+checks remain in place. For a companion message read, capture the native
+history position and cursor origin on the rendering frame, including after
+the final streamed table validation. The inline path also records its shape.
+
+The response signals completeness only with the native shape, a confirmed
+history position and no provisional markers. The client checks the rendered
+NewsItem and body before consuming a matching queued or late screen event
+once. A change of names revision, structural update, reconnect or hard
+refresh still requests a read. The first focus belongs to the message body
+unless explicit history restoration has an exact target.
+
+## History navigation
+
+While a native Back or Forward command is outstanding, queue screen events
+until the command completes. A confirmed history position and an exact
+screen token, including the names revision, allow the completed read to
+cover the queued event. Preserve structural and hard refresh requests.
+During settling, an active composition can defer the forced check by one
+tick when more than 600 ms remain. The next check still requires a fresh
+and complete composition receipt to skip the read.
+
+## Calendar readiness
+
+The friendly controller exposes only August through October in the tested
+career. Its date collection moves to September before the day captions
+repaint. The holiday controller instead starts with an unset date and a lazy
+collection. Use the middle date of the populated grid and the current native
+dropdown positions to follow each move. Wait for the expected position before
+another click. The highlighted cell can still refer to the previous date
+after a day press, so retain the short day delay. Confirm once and check the
+closed popup and the structured date under the original owner guards.
+
 ## Native dropdown selection and focus
+
+For a nonempty FMSearchableCombobox query, the game replaces its choices
+collection before every rendered row is ready. The birthplace binding uses
+row and nationality uses Nation. Compare each visible row's direct binding
+with the native option at its absolute index. A partial window needs two
+matching counts. Recheck the chosen row before committing. A verified query
+can reopen its own filtered popup after Escape with the same control and
+collection. The legacy SIDropdown and empty input retain their original
+filter timing. Enter and Down share the pending query and request focus
+on the first result.
+
+The first nonempty input can prepare the native popup during the 300 ms
+typing pause when no other popup owns the screen. Only the latest query
+is sent when the timer expires or the player requests results. Cancellation
+and screen changes invalidate the pending query.
 
 The Companion's regular dropdown keeps one in-flight leaf selection after
 Enter. Leaving the control can still cancel browsing. Once the selection is
@@ -9,11 +239,35 @@ even if it still has focus, and the reply respects focus moved in the meantime.
 
 The server can verify a single-level value-only `SIDropdown` when its binding
 key, selected index, visible caption and uniquely named popup choices agree
-before the action. One read on the Unity thread observes the same binding during
-the existing settle window. Success requires the requested index and caption.
+before the action. The request thread checks that binding through the Unity
+dispatcher immediately and retries a live mismatch at 50 ms intervals for
+up to 2.5 seconds. Success requires the requested index and caption.
 An unsettled or different observed value produces uncertainty feedback. Row
 commands, submenu leaves, toggle lists and virtualized choices retain their
 existing dispatch. [Issue #2](https://github.com/leoguimaoficial/Football-Manager-2027-Access/issues/2)
+
+The FM27 editable combobox exposes its text field with SelectedIndex -1.
+The same bounded observation checks the live text after the native selection.
+The Companion holds the input read-only during the request, keeps subsequent
+activation behind the result and releases the field on completion or navigation.
+
+### Live match player changes
+
+The match picker and the Your Squad substitution submenu both reported
+SelectedIndex -1. The popup's player reference comes from the row's binding
+or PropertyValue. MatchTactics updates the position's Player reference.
+OverviewPrototype updates the card's playerinfo.Person reference. The
+Companion checks the original slot and the requested person on the Unity
+thread. It sends one selection, observes the binding for up to 2.5 seconds,
+and stops early on a modal refusal. The native allowance only changes when
+the players enter the match.
+
+The quick substitution now closes the old player menu and refreshes the
+card, rather than opening the new player's menu under the previous name.
+The OverviewHeader PendingChanges switch supplies the native notification
+and its edit and cancel buttons. Some live templates lack the composed
+score heading, so the match engine gates notification updates. Confirm and
+Alt+P wait for the selection. The following command owns the refresh.
 
 ## Competition player statistics
 
@@ -160,6 +414,19 @@ radial adapter folded that caption into the gauge, where the panel's generic
 Progress rename masked it. Hide this ring in the panel profile so the shared
 text adapter exposes the count on both surfaces. The finished branch keeps
 its own native `FinishedText`.
+
+## Press conference invitations
+
+On Steam 27314995 the post-match ribbon uses `ContinueFlowState.PressConference`
+even when its task requires the Portal. The game selects the invitation in
+`PortalMessagesTool`. Use the same valid task and `UIRecordID` checks as
+`NeedAction` to open the selected message, including when it is already
+read. The invitation owns the command to attend or resume the conference.
+
+During the change from Portal to Messages the foreground lookup can briefly
+return only `OverviewTitleBar`. Keep the pending selection through that
+observation. A different report still cancels it, and the existing timeout
+and active-page identity checks still apply.
 
 ## Continue across report transitions
 
@@ -837,6 +1104,11 @@ solid-fill fallback; otherwise the native fullscreen choice appears unchecked.
 Keep existing native actions, checked-value revisions and radio-group ownership.
 
 ## Covering overlays retain identity without a main landmark — F201
+
+ArrangeFriendlyCard has a specific exception when it alone covers the page.
+Its unnamed main element carries the existing overlay identity and contains
+the native heading, calendar and controls. This preserves the heading as
+the sole source of the title. Other overlays retain their original wrapper.
 
 FM27's overlay metadata is required for foreground focus/return and background
 suppression, but its added main tag is not. Reuse a neutral div and FM26's actual
@@ -3932,6 +4204,12 @@ walkthrough does not establish every match event, dialogue or later career state
 
 ### Recruitment focus component continuation
 
+- On Steam 27314995, RecruitmentFocusTool groups rows by the active or
+  completed filter. Each SIRadioButton displays a name and localized results
+  count. The status text is hidden. The native focus-actions-buttons container
+  supplies row commands. Keep these in the same table as the radio and row
+  header. The older three-text layout retains its Status and Matched columns.
+  Mixed or unreadable rows and nested choices use the ordinary radio group.
 - FM27 places the shared position picker below RecruitmentFocusDialogMainBlockDescription,
   replacing the old named owning block. Detect its actual slot template
   (input-squad-planner-data-point-regular and PositionText) rather than the

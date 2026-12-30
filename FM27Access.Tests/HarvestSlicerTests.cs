@@ -7,6 +7,46 @@ namespace FM27Access.Tests;
 
 public class HarvestSlicerTests
 {
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(25, 32)]
+    [InlineData(350, 250)]
+    public void EarlyReadyRowKeepsTheOriginalDeadlineForOtherRows(int readyAfter, int elapsed)
+    {
+        var pending = new HarvestSlicer.PendingRows();
+        long clock = 100;
+        pending.Observe(0, 2, clock);
+        pending.Observe(1, 1, clock);
+        pending.WaitForReadyRow(250, 16, () => clock, () => clock >= 100 + readyAfter,
+            wait => clock += wait);
+        Assert.Equal(100 + elapsed, clock);
+        Assert.Equal(250 - elapsed, pending.RemainingWait(clock, 250));
+        Assert.Equal(1, pending[1]);
+    }
+
+    [Fact]
+    public void ReadyCellsDoNotStartAStallWait()
+    {
+        var pending = new HarvestSlicer.PendingRows();
+        pending.Observe(4, 0, 100);
+        Assert.Empty(pending.Indices);
+        Assert.Equal(0, pending.RemainingWait(100, 250));
+    }
+
+    [Fact]
+    public void LaterSlicesKeepTheFirstCountAndGiveNewRowsTheirFullWait()
+    {
+        var pending = new HarvestSlicer.PendingRows();
+        pending.Observe(4, 2, 100);
+        pending.Observe(4, 1, 180);
+        Assert.Equal(2, pending[4]);
+        Assert.Equal(170, pending.RemainingWait(180, 250));
+        pending.Observe(7, 1, 240);
+        Assert.Equal(250, pending.RemainingWait(240, 250));
+        Assert.Equal(0, pending.RemainingWait(500, 250));
+        Assert.Equal(new[] { 4, 7 }, pending.Indices);
+    }
+
     // A scripted table: RowsReady rows waiting to be harvested, each costing PerRowMs of main-thread
     // time. Each slice takes up to its cap, reports the time that implies, and says whether the cap
     // cut it short. The clock only advances by the work — the driver's own yield is free here, so a
@@ -20,7 +60,7 @@ public class HarvestSlicerTests
         public int Harvested;
         public int Yields;
         public readonly List<int> Caps = new();
-        public Action<int> BeforeSlice;          // fires with the slice number, to script mid-harvest change
+        public Action<int>? BeforeSlice;          // fires with the slice number, to script mid-harvest change
 
         public HarvestSlicer.Ops Ops() => new()
         {

@@ -1,3 +1,4 @@
+#nullable enable
 namespace FM27Access.Plugin.Contexts;
 
 // Finds rows the game completed after they were read. All bindings of a row can be ready while a
@@ -6,10 +7,10 @@ namespace FM27Access.Plugin.Contexts;
 internal static class LateCells
 {
     // A row as it was read, with the columns that were blank then.
-    internal readonly record struct ReadRow(int DataIndex, string Identity, IReadOnlyList<int> BlankColumns);
+    internal readonly record struct ReadRow(int DataIndex, string? Identity, IReadOnlyList<int> BlankColumns);
 
     // The same row in the game now. Both answers cost native reads, so they are only asked for when needed.
-    internal readonly record struct LiveRow(int DataIndex, Func<string> Identity, Func<int, bool> HasText);
+    internal readonly record struct LiveRow(int DataIndex, Func<string?> Identity, Func<int, bool> HasText);
 
     // Places in rows where a blank cell has a text by now.
     internal static List<int> Find(IReadOnlyList<ReadRow> rows, IEnumerable<LiveRow> live)
@@ -35,9 +36,9 @@ internal sealed class LateTextWatch
     private const int MaxPerScreen = 3;
 
     private readonly Func<long> _now;
-    private Func<bool> _arrived;
+    private Func<bool>? _arrived;
     private long _until;
-    private string _screen;
+    private string? _screen;
     private int _left;
 
     internal LateTextWatch(Func<long> now) => _now = now;

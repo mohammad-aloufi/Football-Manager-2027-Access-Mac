@@ -1,5 +1,602 @@
 # FM27 Access testing
 
+## Published 0.10.0 installer qualification — 2026-12-29
+
+Trusted main build 52522998032 and reviewed publication 52524073658
+passed. All eight unauthenticated downloads matched the selected build.
+The local checks passed 1,709 mod tests, 73 installer tests, 151 Companion
+tests and nine distribution tests. The guide passed the browser and axe
+checks in all 20 languages.
+
+GitHub rate-limited the anonymous catalog request. The test harness supplied
+the current authenticated GitHub catalog response to the original installer
+services. Engine 1.0.4 selected and downloaded the exact 1.0.5 executable.
+Engine 1.0.5 listed 0.10.0 first, downloaded the mod and retrieved the canonical
+twenty-language guide. All asset and guide downloads were unauthenticated.
+The direct anonymous catalog request remains unverified for this release.
+
+A fresh Steam install and an upgrade from 0.9.0 each verified
+259 receipt files. The upgrade preserved fixture saves,
+bookmarks and settings. All six real saves and 35 local deployment files
+verified.
+
+The production guard accepted the current Steam files and the isolated
+upgrade passed the interop freshness check. A cold launch of the exact
+published payload, fresh Xbox PC and Epic checks, and manual NVDA and JAWS
+checks on the reporter’s laptop remain pending.
+[Distribution record](DISTRIBUTION.md)
+
+## Installer 1.0.5 donations — December 29
+
+The local Windows x64 Release build reports version 1.0.5. All 73 installer
+tests and nine distribution checks passed. The launch tests cover six browsers
+and the Windows HTTPS fallback. The local HTTPS association resolved to Chrome
+with `--new-window https://ko-fi.com/leoguima`.
+
+An isolated Windows Forms check used a temporary cache and skipped startup
+discovery. It verified accessible names, forward and reverse tab order,
+button bounds and the Escape action at 920 × 760 and 780 × 670 in all 20
+languages. The browser checks verified one accessible Ko-fi link per guide
+edition, narrow layouts and axe results. The launch checks inspected the
+command without opening a browser window or making a donation.
+
+## Arsenal career follow-up — December 29
+
+Portuguese Steam 27314995, FM27 27.2.1.2536568, local Debug with developer
+tools. The Playwright log spans 10:05–11:51 UTC. The original Companion
+client drove the live game after the desktop Companion closed. The driver
+recorded 591 screen checks across 194 distinct titles and 597 axe runs
+with zero reported violations for the selected WCAG 2A, 2AA, 2.1 AA and
+2.2 AA tags. These runs include repeated readings and intermediate builds.
+The driver also recorded 22 errors, including timeouts, diagnostic probes
+and a disconnected read on exit. The page error counter stayed at zero.
+
+Continued from September 10 to September 12. Sunderland 0–1 Arsenal,
+12–16 shots, 0.87–0.66 xG. Rice scored in the 31st minute. Replaced
+Calafiori and Rice with Hincapié and Lewis-Skelly at half-time. Mané,
+Bruno Guimarães and Havertz replaced Saka, Merino and Gyökeres at 56:42.
+Checked the match report, the calendar, press questions, the tunnel
+interview and the remaining substitutions and stoppages. Repeated the
+pre-match sequence from U on disposable branches and used Instant Result
+there. Returned to the played result in V.
+
+The two pre-match standings views each showed ten clubs. Checked the
+native headings, club links and positions 1–20. Across 29 readings the
+club buttons carried names. The forecast showed 29, 27 and 44 percent.
+The referee had 11 yellow cards and zero red cards. Checked the live
+table's xG and league stage round trip. The game retained ordinary columns.
+
+Checked Finta and Remates de Longe with the same Equilibrado option,
+Paciência and Zona de Pressão. Checked the part-time contract in the
+promise and terms steps with a Preston prospect, then cancelled talks.
+Read the club's financial projections, budgets, partners, transfers,
+staff, training, medical reports, social groups, promises and goals.
+Checked the U21 and U18 squads, training, fixtures and competitions
+using their individual team identities. Opened the Walsall report, cup
+and league pages, the continental header, Europe and World. Verified
+the links to Europe and World and the return navigation.
+
+The 51 clause rows across two pages named the player in each selector.
+Checked both transfer directions, Crystal Palace and Newcastle crests and
+the keyboard selection of Joe Willock. Checked loan reports for Bradford
+and Borussia Dortmund, the in-career save browser and injury history.
+Expanded Enterprise North and South independently and opened the South
+stage and rules controls. The unscheduled stage kept its 35-day notice.
+
+The Arsenal passes report showed 496.33 attempts and 88.52 percent,
+14th and 11th. The crosses report showed 36.25 attempts per game,
+first of 20, in the overview and expanded chart. Checked the youth
+attacking and creativity comparisons, including 2.04 versus 0.51
+progressive passes for Joshua Sesay. Back restored the exact chart links
+for Gabriel, Calafiori and Raya. Reversed the visualisation selection.
+
+Release compiled with zero warnings or errors. All 1,709 C# and 151
+Companion unit tests passed, including the overlay history regression.
+See KNOWN_ISSUES for the remaining scope.
+
+## Men's career playthrough — December 29
+
+Steam 27314995, FM27 27.2.1.2536568, Portuguese, local Debug with developer
+tools. The disposable Arsenal career ran from August 17 to September 10,
+2026. The browser log spans 04:22–08:20 UTC. The original Companion client
+ran in Playwright against the live game. The automatically started desktop
+Companion also ran until 04:57 UTC. Later checks used one client.
+
+| Played fixture | Result | Shots | xG |
+| --- | --- | --- | --- |
+| Arsenal vs Coventry | 0–0 | 19–15 | 1.62–0.52 |
+| Aston Villa vs Arsenal | 0–1 | 13–11 | 0.55–0.41 |
+| Arsenal vs Chelsea | 4–0 | 21–6 | 2.11–0.49 |
+| Arsenal vs Atlético de Madrid | 1–0 | 17–4 | 0.83–0.45 |
+
+Played through all four fixtures with team talks, opposition instructions,
+pauses, substitutions, match reports and press questions. Checked five
+substitutions per match, including cancelling and reapplying the first
+change against Coventry. Checked the goal prompt while changes were pending,
+the replay of Saka's winner at Villa and disallowed goals against Chelsea
+and Atlético. The last fixture report confirmed Ødegaard's 61st-minute
+winner and all five replacements. The player strip showed zero substitutions
+remaining and two stoppages left. The change from attacking to positive
+returned the selected caption and the live strip changed from 6 to 5 of 7.
+
+Signed Aarons, Rüdiger and Mané, loaned in Gómez and renewed White. Checked
+registration, squad numbers, an outgoing loan, deadline interviews, scouting
+focus, mentoring, medical advice, training, youth reports and two cup draws.
+The fourth-round draw paired the winner of Walsall vs Arsenal with Bolton.
+In Ødegaard's renewal talks, changed the second assist threshold from 20
+to 25 and back. The first stayed at 15. Removed only the 20-assist bonus,
+submitted terms and received the agent's final reply and exit button. The
+player's decision was pending. The U21 invitation confirmed 45 minutes
+for Aarons and 60 for Rüdiger in separate rows.
+
+The training-change message had eight weekly calendars and 56 cells.
+Repeated body reads took about 7.2–7.8 seconds before the scoped weekday
+search. The observed maximum after the fix was 688 ms. Checked Portuguese
+weekday captions, full dates, the August 31 to September 1 boundary and a
+session change. Verified the U18 and U21 position labels in both phases.
+Moved a corner assignment to an empty group and back, with counts changing
+from 4/0 to 3/1 and back to 4/0. Checked all nine assignments in the
+match editor against Chelsea.
+
+The driver recorded 117 distinct navigation captions, 349 distinct screen
+titles and 1,433 axe runs across iterations. Two early runs flagged the
+same unlabelled set-piece option. The other 61 runs on that screen passed.
+The log includes 44 driver errors, including locator mismatches, submenu
+response expectations and timeouts. Checked the live state before retrying
+actions. Counts include repeated visits and transient screens.
+
+The final Release build matched the pinned compiler references and completed
+with zero warnings and errors. All 1,709 C# tests and 150 Companion unit tests
+passed. See KNOWN_ISSUES for the remaining coverage limits.
+
+## Player Database — December 29
+
+Steam 27314995, Portuguese Arsenal career, August 17, one browser client.
+Four runs per Debug build from Agenda, with 1,000 results and 50 rows of
+14 columns per page. The opening interval ends at the first full table.
+Neutral refresh ends at body completion. Page and checkbox times include
+the test driver's stability waits before and after the command, so they
+are useful for paired comparisons but overstate the player's wait.
+
+| Operation | Before median (ms) | After median (ms) |
+| --- | ---: | ---: |
+| Alt+4 from Agenda | 1,438.5 | 1,340.5 |
+| Neutral refresh | 776.5 | 931.5 |
+| Next page | 2,466.5 | 2,427 |
+| Previous page | 2,484.5 | 2,340.5 |
+| Select player | 2,561.5 | 2,361 |
+| Deselect player | 2,573.5 | 2,417 |
+
+The four openings requested 4, 2, 2, 2 bodies before and 1, 1, 2, 2
+after. Paged harvests built 50 rows instead of 51. All 24 corresponding
+table snapshots matched across builds, including text, control names,
+availability and checked states. The neutral refresh median increased.
+Its last table load alone took 515.5 and 523.5 ms respectively.
+
+An intermediate run returned an unavailable effectiveness value for one
+player. The final samples all showed the native unknown caption. The
+recommendations flag initially read Nationality before Portugal arrived.
+The final delayed test checked the first complete body, including the
+recommendations, against the live page. The first driver compared DOM
+text with layout line breaks. It now compares textContent on both sides.
+
+Run `node tests/companion/live-player-database.cjs` on the disposable
+Arsenal career. With fourfold browser CPU throttling, the held incoming
+body, command and outgoing body yielded 2, 1 and 1 database responses.
+The held page change, first and last row selections and their inverses,
+page-wide and global selection (50 and 1,000), both clears and exact
+return focus passed with four clean axe audits.
+
+The squad test restored the 27 senior rows after the U21 switch. The
+native control comparison passed on five screens, including dropdown
+cancellation and return focus. Six delayed and ordinary transitions
+between Agenda and Squad passed with slow browser processing. Message
+search, cancellation and return focus passed. The Arsenal save opened the tactics setup
+wizard, so the separate tactics table probe had no table to inspect.
+Release built with zero warnings or errors. All 1,709 C# and 150 Companion
+cases passed.
+
+## Shared screen and audio reads — December 29
+
+Steam 27314995, Portuguese Arsenal career, August 17. A single browser client
+sampled seven main-thread dispatches per screen before and after reloading
+the Debug Plugin. Times in microseconds include the native match lookup and
+the subsequent audio read on the same frame. They measure that part of the
+poll, which runs every 125 ms, rather than total navigation latency.
+
+| Screen | Before median | After median | Audio read alone |
+| --- | ---: | ---: | ---: |
+| Portal | 2,873 | 1,552 | 1,353 to 5 |
+| Agenda | 2,749 | 1,407 | 1,379 to 4 |
+| Arsenal | 2,863 | 1,416 | 1,426 to 5 |
+| Player Database | 2,962 | 1,437 | 1,438 to 5 |
+| Messages | 2,752 | 1,353 | 1,368 to 3 |
+
+Run `node tests/companion/live-idle-reads.cjs` outside a match. The probe
+checks the native frame stamps, silent audio, missing slice, possession gap,
+motion, commentary and score. The first probe used the wrong tuple index for
+the slice. The corrected probe reads the integer at Rest.Item7.
+
+Five neutral refreshes per screen preserved the rendered text and control
+states in each run. Across builds, 2,386 of 2,390 compared elements matched.
+The four differences reflected one message marked read and the unread total
+falling from nine to eight. Median refresh times in ms were 83 to 83 for
+Messages, 411 to 394 for Agenda, 393 to 386 for Arsenal and 729 to 779
+for Player Database. These samples show mixed end-to-end results.
+
+The native controls check covered 79 buttons, 26 dropdowns and 21 calendar
+images, including menu cancellation and exact focus. Six held or ordinary
+screen transitions passed with fourfold browser CPU throttling. Four inbox
+openings each used one body. Message search and cancellation restored focus.
+The database restored the first 50 rows after selection and paging. Squad
+opened with one body from Portal and Agenda, switched to the 26-player U21
+team and restored the original 27-player table. Release built with warnings
+treated as errors. All 1,700 C# and 148 Companion cases passed.
+
+## Squad opening — December 29
+
+Steam 27314995, Portuguese Arsenal career, August 17, one browser client.
+Measured from Alt+2 to the first rendered player table. Each measured entry
+had 27 rows and 16 columns. The six paired runs used the same Agenda source
+and compared all cell text, controls, labels, checked and disabled states.
+
+| Route | Before (ms) | After (ms) | Body requests per opening |
+| --- | ---: | ---: | --- |
+| Agenda to Squad | 891 median | 709 median | 2 to 1 |
+| Portal to Squad | 1,575 first visit | 642 median of five repeats | 2 to 1 |
+
+Agenda samples were 954, 898, 934, 884, 856, 883 and 753, 711, 707, 654,
+735, 680. The matching Portal repeats took 662, 656, 637, 642 and 607 ms.
+The first Portal visit is a single observation with a different warm-up state.
+
+The first native star callbacks could be ready while both mapped values were
+still -1. The initial body briefly reported zero instead of four stars.
+The final regression compares the first response with a fresh body, including
+both ratings per player. It also checks focus after a neutral refresh,
+the 26-player U21 squad and exact senior restoration. Run
+`node tests/companion/live-squad-opening.cjs` from Portal.
+
+The first and last row selectors passed four overlapping native harvest
+actions with exact record identities, counts, focus and inverse selection.
+Six transitions passed with fourfold browser CPU throttling and held command,
+incoming and outgoing responses. The database restored all 50 rows after
+selection and paging. The scoped axe checks passed. Release compiled with
+warnings as errors. All 1,698 C# and 148 JavaScript tests passed.
+
+## Live values and native labels
+
+Steam 27314995, Portuguese Arsenal career, one browser client. Six samples
+per screen per Debug build. The table compares median durations of the
+live value snapshot on Unity's main thread. The baseline is the preceding
+panel-selection run on the same career. Both runs tracked the same counts.
+
+| Screen | Sources | Before (ms) | After (ms) |
+| --- | ---: | ---: | ---: |
+| Portal | 102 | 16.26 | 12.35 |
+| Agenda | 49 | 5.58 | 4.87 |
+| Arsenal | 26 | 4.40 | 4.08 |
+| Player Database | 37 | 8.61 | 6.56 |
+
+Messages took 3.61 ms for 22 sources in the final run. A separate five-sample
+breakdown on Portal measured 10.22 to 6.16 ms for 28 ordinary buttons and
+4.14 to 1.97 ms for 21 images. The live comparison
+checked both text parts of 79 ordinary buttons, the exact native fields of
+26 dropdowns and six properties per calendar image across 21 images. It
+compared the entity-name scope with a fresh panel selection and verified
+that the scoped set was released. The FM Menu reopened with identical
+options and returned focus on Escape. Five axe audits passed. Run
+`node tests/companion/live-value-observations.cjs` from Portal.
+
+The senior and U21 calendar test retained all 42 training days and the
+original selections. Four message openings passed. Six transitions between
+Agenda and Arsenal preserved focus with Chromium at fourfold CPU throttling,
+including delayed incoming, outgoing and command responses.
+
+The first database run caught a player status arriving after the initial
+table. The repeated run passed. The test now requires two matching native
+reads before taking the baseline. The exact comparisons after selection,
+inverse selection and paging passed with the original 50 rows restored.
+Release built with warnings as errors. All 1,689 C# and 148 JavaScript
+tests passed.
+
+## Panel selection and streamed screen checks
+
+Steam 27314995, Portuguese Arsenal career, one browser client. Six samples
+per screen per Debug build on Unity's main thread. Each value is a median in
+milliseconds. The shape comparison measures two separate walks before the
+change and one combined walk afterward. These are individual operations.
+
+| Screen | Panels before | Panels after | Shapes before | Shapes after |
+| --- | ---: | ---: | ---: | ---: |
+| Portal | 8.86 | 1.77 | 17.42 | 9.82 |
+| Agenda | 9.59 | 1.97 | 8.67 | 5.85 |
+| Arsenal | 9.62 | 1.91 | 12.97 | 10.66 |
+| Player Database | 9.43 | 1.89 | 15.36 | 12.01 |
+
+All 24 paired captures agreed with both independent signatures. The live
+panel check also compared interactivity, title and menu ownership for six
+panels per observation. Five new unit cases cover duplicates, hidden and
+replaced panels, streamed descendants, nested tables and projected headers.
+
+The native tab regression used the actual Arsenal senior and U21 IDs and
+six weeks of training. It checked 42 days, the original focus, history and
+the inverse selections. The database test restored the original 50 rows
+after paging and toggling selection twice. Four message openings each
+required one body. Search, Close, Escape, same-slot history and delayed
+Back and Forward preserved focus. Six screen changes passed with Chromium
+at fourfold CPU throttling, including held command, incoming and outgoing
+responses. The scoped axe audits passed. Release built with zero warnings
+and all 1,686 C# and 148 JavaScript tests passed.
+
+## Screen updates and delayed navigation
+
+Steam 27314995, Portuguese Arsenal career, one browser client and local
+Debug builds. Six native samples per screen measured the median duration
+of the live value snapshot on Unity's main thread. These timings cover the
+value read alone, with the same number of tracked elements before and after.
+
+| Screen | Sources | Before (ms) | After (ms) |
+| --- | ---: | ---: | ---: |
+| Portal | 102 | 40.89 | 29.09 |
+| Agenda | 49 | 9.19 | 4.91 |
+| Arsenal squad | 26 | 8.50 | 4.52 |
+| Player database | 37 | 24.56 | 16.08 |
+
+The live delay test held the real command response until the squad arrived.
+The baseline made three body requests. The updated runs made one or two,
+depending on native readiness and name changes. Ordinary shortcut runs
+often still required two reads. The driver also held outgoing and incoming
+bodies until the native screen changed, checked one command per press,
+verified the destination and focus, and ran axe on each screen.
+
+Run `node tests/companion/live-screen-delays.cjs --slow` in the Portuguese
+Arsenal career. The six transitions passed with Chromium CPU throttling
+set to 4x and at normal speed. This affects the test browser only. The
+database pagination and selection, history, and message opening tests
+also passed. The original and native slot searches agreed for all 315
+checks on seven screens. The tracked buttons in that sample had no named
+warning, lock or active-toggle slots.
+
+Release compiled with zero warnings and errors. All 1,681 core and 148
+JavaScript tests passed. Spoken NVDA and lower-spec hardware remain
+outside this test.
+
+## Streamed table refreshes
+
+Steam 27314995, Portuguese Arsenal career, local Debug, one Companion
+client. Measured from a neutral refresh to completion of the body request
+and DOM update. Each run compared table rows, cell text, control labels,
+availability and checked states, and verified focus after each refresh.
+
+| Screen | Samples per version | Before median | After median |
+| --- | ---: | ---: | ---: |
+| Agenda, 45 fixtures | 5 | 748 ms | 527 ms |
+| Portal, 45 fixtures and 20 standings rows | 6 | 1,039 ms | 853 ms |
+
+Agenda samples in ms were 538, 746, 790, 748, 810 and 527, 513, 541,
+481, 742. Portal samples were 975, 1171, 877, 901, 1186, 1103 and 858,
+919, 848, 1091, 801, 827. The first Portal comparison had different
+sender menus and unread state after navigation. Reloading the baseline
+in the same session reproduced the three sender menus. The paired runs
+above used that state and matched across all three tables.
+
+The 45 Agenda radio controls supported selection and exact inverse with
+Space. The player database passed checkbox selection and inverse, two
+50-row pages, pager focus and exact first-page restoration. Run
+`node tests/companion/live-streamed-tables.cjs` on a disposable career.
+Four axe audits passed across the measured screens and database pages.
+Release built with warnings as errors. All 1,679 core and 142 JavaScript
+tests passed. These timings are local observations.
+
+## Opening messages
+
+On Steam in a disposable Portuguese career, the local Debug Companion
+client measured Enter to focus on the requested message text. Each run
+opened the third, second, third and first inbox rows, closing with Escape.
+The body count includes requests until the message settled, before close.
+
+| Message | Before (ms) | After (ms) | Body requests before | Body requests after |
+| --- | ---: | ---: | ---: | ---: |
+| Text | 368 | 247 | 2 | 1 |
+| One table row | 455 | 584 | 2 | 1 |
+| Text again | 292 | 236 | 2 | 1 |
+| Twenty table rows | 958 | 856 | 2 | 1 |
+
+The four observations reduced eight reads to four. The one-row message
+was slower in this run. A separate seven-open trace on the final module
+also used one read per open, with focus times of 281–889 ms. Table harvest
+and native binding times vary. These are local measurements, not a speed
+guarantee. Run `node tests/companion/live-message-open.cjs` on a disposable
+Portuguese career. Reading changes the in-memory unread state.
+
+The live checks covered the exact native record, one command, text focus,
+Escape, Close, filtered search and unread removal. The return-focus driver
+used the exact disposable filename and the current pressed-button filters
+in a local copy. Holding a real body before dispatch allowed Tab to cancel
+the pending action. Holding the command prevented a competing read. The
+history test passed Back, Forward and exact row return. Nine axe audits
+passed across the message, search, return-focus and history checks.
+
+All 1,677 core and 142 JavaScript tests passed. Release built with warnings
+as errors. Manual NVDA speech remains unverified.
+
+## History screen refreshes
+
+On Steam with the local Debug runtime and a disposable career copy, we
+measured from the key press to the confirmed destination and completed
+refresh. The first shortcut and button round trips between Agenda and
+Portal produced these observations. Body requests include the settle period.
+
+| Navigation | Before (ms) | After (ms) | Body requests before | Body requests after |
+| --- | ---: | ---: | ---: | ---: |
+| Shortcut to Portal | 3337 | 2803 | 3 | 2 |
+| Shortcut to Agenda | 2388 | 2319 | 2 | 2 |
+| Button to Portal | 2734 | 2356 | 2 | 2 |
+| Button to Agenda | 2395 | 1656 | 2 | 1 |
+
+These are individual observations. Native timing and the arrival of new
+names vary between runs. The live history test held each history response
+until the screen event was queued and verified zero intermediate body reads.
+It also checked one command per move, the Agenda axe audit and focus on the
+message text and original news row during same-slot navigation.
+
+All 1,677 core and 138 JavaScript tests passed. Release built with warnings
+treated as errors. Manual NVDA testing remains pending. After closing the
+game and Companion, all six original saves and 35 deployment files matched
+their recorded hashes.
+
+## Clean compiler diagnostics
+
+The clean solution build reported 233 warnings. Of these, 229 concerned
+nullable values in test fixtures and shared production sources. The other
+four covered an unreachable branch, a dispatcher flag with implicit initial
+state, an unused test field and reversed xUnit assertion arguments.
+
+Clean Release and Debug builds passed with zero warnings and errors,
+including Debug with developer tools. Companion, installer and game-inspect
+also built in both configurations. The 1,673 core tests and 64 installer
+tests passed in both configurations, along with 133 JavaScript tests.
+The new session test covers missing, empty and valid credentials.
+The build profile check and dispatcher source comparison passed.
+
+## Editable search response time
+
+With the list closed before each search, eight alternating Lisboa and
+Harare queries in the same Portuguese biography took a median of 405 ms
+before overlapping popup preparation with the typing pause and 366 ms
+afterward. Each trial checked the exact result and closed with Escape.
+The live filter test held the native opening while typing L then Lisboa
+and pressing Enter. One opening and one filter for Lisboa reached the
+game. The three biography selections and WCAG audit passed. Six new
+client cases cover typing, Enter, cancellation, blur, navigation and
+refusal during opening. All 133 JavaScript and 1,672 C# tests passed.
+The Release build succeeded. Spoken output remains unverified.
+
+Steam 27314995, Portuguese Debug, unsaved biography. With the birthplace
+list open, eight successful searches took a median of 479 ms before the
+change and 354 ms afterward in the first comparable run. Timing runs from
+field input to displayed results and includes the 300 ms typing debounce.
+The first opening took 615 ms before and 461 ms afterward. One empty
+search took 713 ms before and 334 ms afterward.
+
+Four live-search-filter.cjs runs covered alternating single results,
+eight visible rows, empty results, Escape and reopening the same query.
+Enter and Down during a held response sent one filter and highlighted
+the first result. live-biography-search.cjs verified the three editable
+fields with delayed selection, focus transfer and a clean WCAG axe audit.
+The draft was discarded. The 1,672 C# and 127 JavaScript cases passed.
+Release compiled without warnings or errors. The search source comparison
+passed separately. Manual screen reader checks remain open.
+
+## Arrange Friendly landmark
+
+On Steam 27314995, Portuguese Debug, live-date-field.cjs passed the full
+axe audit with the calendar closed and open. The accessibility tree showed
+one unnamed main landmark, one native heading and the original controls.
+Keyboard focus reached the title, returned to the date after a selection
+and returned to the exact Agenda opener after Cancel. The holiday card
+retained its div wrapper and heading focus. No fixture was submitted.
+The 1,669 C# and 126 JavaScript cases and Release build passed. Spoken
+NVDA output remains unverified because audio capture was unavailable.
+
+## Calendar response time
+
+Steam 27314995, Portuguese Debug, disposable Arsenal career on 17 August 2026.
+On Arrange Friendly, eight alternating selections of 18 and 19 August took
+a median of 652 ms before the change and 169 ms after it. The two month
+changes between August and September took 727 and 741 ms before, 205 and
+209 ms after. Timing runs from Enter to the completed /date/set response.
+
+The final module passed live-date-field.cjs and live-holiday-date.cjs.
+The friendly draft covered keyboard navigation, inverse selection, stale
+owner refusal, a lost reply and a 1.2 s delayed reply with Escape, Enter
+and one queued Cancel. The holiday draft selected 1 August 2027 and
+18 August 2026. FM27 retained the custom date after cancellation. The
+test restored the next-week option. No fixture or holiday was submitted.
+The full axe report recorded the existing region and landmark-one-main
+advisories for the covering card. Manual screen reader checks remain open.
+The 1,669 C# and 126 JavaScript cases passed. Six saves and 35 deployment
+files verified after closing the game and removing the disposable copy.
+
+## Dropdown response time
+
+On Steam 27314995 with the Portuguese Debug runtime, eight alternating wage
+selections in Preferences took a median of 193 ms before the change and 56 ms
+after it. The measurement runs from Enter to the completed selection response.
+The same game process passed all 13 native checks in live-dropdown-commit-order.cjs
+and restored weekly wages. The readback tests cover delayed values up to 2.5 s,
+disappearing controls, index and caption disagreement and time spent in Unity.
+
+On page 2 of a new unsaved biography, live-biography-search.cjs held each
+native reply for 1.2 s while sending Enter, Escape and Tab. Birthplace,
+nationality and language each received one selection and kept the next
+control focused. The axe audit passed and the draft was discarded. The saved
+QA profile required by live-search-dropdown.cjs was unavailable. Controlled
+transport tests cover refusal, lost replies and navigation. Spoken output
+still needs manual screen reader verification for these changes.
+
+## Live match substitutions — 2026-12-28
+
+Steam 27314995, Portuguese Arsenal–Coventry, disposable career. The original
+Your Squad menu accepted Mosquera for White after a 900 ms request delay.
+The native slot already held Mosquera, but the Companion still displayed
+White and opened Mosquera's menu under that card. The native pending notice
+was missing. The Tactics picker applied the same change while the Companion
+requested three full bodies.
+
+The corrected Companion exposed the outgoing player, allowance, pending
+notice, edit and cancel actions. The live test held requests for 500, 1,300
+and 1,700 ms. Repeated Enter and Escape sent one selection. Confirm Changes
+followed the verified second Tactics choice. The quick change read back
+Mosquera and cancellation restored White. Opening the card and submenu
+with 950 ms delays preserved keyboard replay, role browsing and return
+focus. The live test observed two body requests per change. Dispatch to
+reply took 225 ms for the card and 366 and 336 ms for the Tactics choices.
+
+Alt+P followed the delayed quick selection. The engine reported a triple
+substitution at slice 183 with Mosquera for White, Merino for Rice and
+Tzolis for Eze. The full squad submenu and quick card then produced a
+double substitution at slice 1108 with Hincapié for Saka and Lewis-Skelly
+for Calafiori. The native allowance fell from 5/5 to 2/5 and then 0/5.
+
+Temporary Debug instrumentation withheld the observed player change for
+1.2 seconds and then beyond the 2.5-second limit in a separate trial. The
+first succeeded and the second reported uncertainty without replay or
+playback. The instrumentation was removed. A real sixth attempt opened
+the native refusal dialog. Recognising that dialog reduced the reply time
+after dispatch from about 2.6 seconds to 0.22 seconds. The match stayed
+paused and Gabriel remained in place. The timing measurements are local
+observations and do not measure the reporter's hardware.
+
+Release compiled. All 1,658 C# and 118 Companion unit tests passed. Axe
+passed on the replacement menu, pending squad, Tactics and post-change
+squad. The live driver is `tests/companion/live-match-player-change.cjs`.
+It requires the disposable paused Arsenal fixture. Spoken NVDA and JAWS
+remain unverified. [Issue #2](https://github.com/leoguimaoficial/Football-Manager-2027-Access/issues/2#issuecomment-8090329284)
+
+## Recruitment Focus table — 2026-12-28
+
+Steam 27314995, Portuguese Arsenal test career, 17 August 2026. The original
+seven active focuses appeared as a radio group. The completed filter initially
+showed the native empty message. Completing Northern Ireland in the disposable
+career gave six active rows and one completed row for the table checks.
+
+In the installed Companion, NVDA's T shortcut reached the table. Ctrl+Alt+Down
+scrolled to the last focus and Ctrl+Alt+Up returned to Scotland. The checked
+focus stayed on Scotland during reading. Enter on the selection column chose
+Brazil. Returning to Scotland and pressing Space restored the selection.
+The viewport and game details confirmed these actions. Audio capture was
+unavailable.
+
+The browser checks verified one radio group, row headers, localized counts,
+two named actions per row, and the active and completed filter round trip.
+Arrow keys and Space updated the native details and retained radio focus.
+Premier League showed 20 results and 20 matches. Cancelling completion
+returned focus to the France button. The edit wizard opened and was cancelled
+without applying changes. Axe passed on the active list, matched players,
+completed list, editor, cancellation dialog and return. All 1,658 C# and
+107 JavaScript tests passed.
+
 ## Published 0.9.0 installer qualification — 2026-12-20
 
 Trusted main build 50634737468 and reviewed publication 50635458786
@@ -54,6 +651,28 @@ instructions and contract clauses were outside this regression.
 The Release build, 1,658 C# tests and 107 Companion unit tests passed.
 Spoken NVDA and JAWS, physical Alt+Tab, and the player's installation remain
 untested. Local evidence is in `artifacts/dropdown-commit-order`.
+
+## Press conference invitation — 2026-12-25
+
+On Steam 27314995, a disposable Portuguese Arsenal career reached the
+post-match invitation against Coventry. Before the fix, two ribbon presses
+selected the invitation in the native reading pane while the Companion
+showed the list. The Portal transition also briefly exposed only the title
+bar, cancelling the pending selection.
+
+Run `node tests/companion/live-press-invitation.cjs` from the Portal with
+the invitation pending. Enter from Portal and Space, click and Alt+Enter
+from Messages each opened the same native item with one command and body
+focus. Escape restored the inbox and the original button for inbox presses.
+The game clock stayed fixed. Opening the row directly and attending reached
+the press room. An answer moved the count from 1 of 8 to 2 of 8. Leaving,
+opening the invitation from the ribbon and choosing the native return action
+resumed question 2. Axe checks passed on the invitation, first question and
+resumed conference.
+
+Release compilation, 1,658 C# tests and 107 Companion tests passed. Live
+checks used the local Debug plugin. Pre-match invitations, other stores and
+spoken NVDA remain unverified.
 
 ## Press conference question count — 2026-12-19
 

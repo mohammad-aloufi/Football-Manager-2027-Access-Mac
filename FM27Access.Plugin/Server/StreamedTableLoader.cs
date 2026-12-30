@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using FM27Access.Navigation;
 using FM27Access.Plugin.Contexts;
+using UnityEngine.UIElements;
 
 namespace FM27Access.Plugin.Server;
 
@@ -82,8 +83,15 @@ internal static class StreamedTableLoader
         lock (_readLock) return operation();
     }
 
-    internal static void Load(ScreenWalker.TableItem item)
+    internal static void Load(ScreenWalker.TableItem item, VisualElement playerSearch = null)
     {
+        // The database walks its live headers on the render frame. That
+        // walk validates the loaded grid before attaching the rows.
+        if (playerSearch != null)
+        {
+            LoadCore(item, playerSearch);
+            return;
+        }
         // FM27 can rebind an existing table's columns after a tab action. The
         // walk's headers then describe the previous tab, while the across-frame
         // harvest already reads the new rows. Check the same native headers at
@@ -91,42 +99,38 @@ internal static class StreamedTableLoader
         // Bounded: continuous changes remain provisional, never mislabeled data.
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            // An optimistic refresh can still be harvesting the outgoing
-            // screen when FM27 tears down its tables. A detached/hidden table
-            // is not a cold list: waiting for it to realize again only delays
-            // the queued destination body (and multiplied across several lists
-            // can exceed the client's body deadline).
-            bool attached = MainThreadDispatcher.Invoke(() => item.Context.Scope is UnityEngine.UIElements.VisualElement root
-                && root.panel != null && ElementBridge.IsVisibleInHierarchy(root));
-            if (!attached)
-            {
-                item.Rows = null;
-                item.Page = 0;
-                item.PageCount = 1;
-                item.Truncated = false;
-                return;
-            }
-            LoadCore(item);
+            LoadCore(item, playerSearch);
             // The original loader already reports a vanished/unrealized list
             // as provisional. Do not turn that into another header-rebind load.
             if (item.Rows == null) return;
-            var headers = MainThreadDispatcher.Invoke(() => item.Context.GetHeaders());
-            bool same = headers.Count == item.Headers.Count;
-            for (int i = 0; same && i < headers.Count; i++)
-                same = string.Equals(headers[i].Text, item.Headers[i].Text, StringComparison.Ordinal);
-            if (same)
-            {
-                item.Headers = headers;
-                MainThreadDispatcher.Invoke(() => { ScreenWalker.ReadTableFooter(item); return true; });
-                return;
-            }
-            item.Headers = headers;
+            if (MainThreadDispatcher.Invoke(() => ReadHeadersAndFooter(item))) return;
         }
         item.Rows = null;
         ServerText.LogBackground("[StreamedTableLoader] Columns changed throughout harvest; keeping the table provisional.");
     }
 
-    private static void LoadCore(ScreenWalker.TableItem item)
+    private static bool ReadHeadersAndFooter(ScreenWalker.TableItem item)
+    {
+        var headers = item.Context.GetHeaders();
+        bool same = SameHeaders(headers, item.Headers);
+        item.Headers = headers;
+        if (!same) return false;
+        ScreenWalker.ReadTableFooter(item);
+        return true;
+    }
+
+    internal static bool SameHeaders(ScreenWalker.TableItem first, ScreenWalker.TableItem second)
+        => SameHeaders(first.Headers, second.Headers);
+
+    private static bool SameHeaders(List<TableHeader> first, List<TableHeader> second)
+    {
+        if (first.Count != second.Count) return false;
+        for (int i = 0; i < first.Count; i++)
+            if (!string.Equals(first[i].Text, second[i].Text, StringComparison.Ordinal)) return false;
+        return true;
+    }
+
+    private static void LoadCore(ScreenWalker.TableItem item, VisualElement playerSearch)
     {
         var ctx = item.Context;
         try
@@ -147,11 +151,25 @@ internal static class StreamedTableLoader
                 {
                     try
                     {
-                        totalRows = MainThreadDispatcher.Invoke(() =>
+                        int? count = MainThreadDispatcher.Invoke<int?>(() =>
                         {
                             if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
+                            // A detached table cannot realize again. Check its owner
+                            // on the same frame as the count, including during retries.
+                            if (ctx.Scope is not UnityEngine.UIElements.VisualElement root
+                                || root.panel == null || !ElementBridge.IsVisibleInHierarchy(root))
+                                return null;
                             return ctx.RowCount();
                         });
+                        if (!count.HasValue)
+                        {
+                            item.Rows = null;
+                            item.Page = 0;
+                            item.PageCount = 1;
+                            item.Truncated = false;
+                            return;
+                        }
+                        totalRows = count.Value;
                     }
                     catch (ContextMenuGuard.AbortException) { throw; }
                     catch (Exception ex)
@@ -186,20 +204,30 @@ internal static class StreamedTableLoader
                 // means one entity, and the harvest starts over. Only ever written inside main-thread
                 // dispatches while this thread blocks on them, so there is no concurrent access.
                 var cache = new Dictionary<int, TableRow>();
-                // Inclusive of the row one past the page, deliberately. The reader probes that index
-                // to decide MoreRows; leaving it out of the cache turns the probe into a real
-                // ScrollToRowPending, which scrolls the player's live view for a row nobody reads.
-                int harvestEnd = startIndex + PageRows;
+                // A known total already answers the reader's one-past-page
+                // probe. Only unpaged lists need to realize that extra row.
+                int pageEnd = startIndex + PageRows;
+                int harvestEnd = totalRows < 0 ? pageEnd : pageEnd - 1;
                 bool duplicatesLogged = false;
                 // One slice. Each game-touching op aborts when a context menu is open or opening: the
                 // sweep's scrolling would recycle the menu's anchor row and the game would drop the
                 // menu (see ContextMenuGuard). The page being read is behind the modal menu anyway.
-                HarvestSlicer.Slice RunSlice(int fromIdx, int maxRows) => MainThreadDispatcher.Invoke(() =>
+                HarvestSlicer.Slice RunSlice(int fromIdx, int maxRows, HarvestSlicer.PendingRows pendingRows) => MainThreadDispatcher.Invoke(() =>
                 {
                     if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
+                    // The recommendations tile binds after the report arrives.
+                    // Start its ordinary name request during the first sweep
+                    // so the verified answer can reach the final walk.
+                    if (!duplicatesLogged && playerSearch != null)
+                    {
+                        var tile = playerSearch.Q<VisualElement>("PlayerRecommendations");
+                        foreach (var flag in NativeTreeQuery.All<SI.Bindable.SIButton>(tile, "NationButton"))
+                            if (ElementBridge.IsVisibleInHierarchy(flag))
+                                new Adapters.ButtonAdapter(flag).GetLabel();
+                    }
                     long t0 = Stopwatch.GetTimestamp();
                     var swept = ctx.SweepReadyRows(fromIdx, cache.ContainsKey, harvestEnd,
-                                                   maxRows, !duplicatesLogged, out bool hitCap);
+                                                   maxRows, !duplicatesLogged, pendingRows, out bool hitCap);
                     long elapsed = (Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency;
                     duplicatesLogged = true;
                     foreach (var kv in swept) cache[kv.Key] = kv.Value;
@@ -216,40 +244,30 @@ internal static class StreamedTableLoader
                 // let a long table spend it over and over and blow past TableLoadBudgetMs — and past
                 // the route timeouts that constant exists to stay under. The floor keeps a harvest
                 // starting late from being cancelled before it reads a single row.
-                HarvestSlicer.Outcome HarvestFrom(int fromIdx)
+                HarvestSlicer.Outcome HarvestFrom(int fromIdx, HarvestSlicer.PendingRows pendingRows = null)
                 {
                     long left = TableLoadBudgetMs - (Environment.TickCount64 - start);
                     var slicer = new HarvestSlicer(SliceTargetMs, FirstSliceRows, 1, PageRows,
                                                    Math.Max(MinHarvestBudgetMs, left));
                     return slicer.Run(new HarvestSlicer.Ops
                     {
-                        RunSlice = cap => RunSlice(fromIdx, cap),
+                        RunSlice = cap => RunSlice(fromIdx, cap, pendingRows),
                         Yield = () => Thread.Sleep(SliceYieldMs),
                         NowMs = () => Environment.TickCount64,
                     });
                 }
                 long tHarvestStart = Environment.TickCount64;
-                // Stall-detection snapshot, taken BEFORE the harvest so the harvest's own wall time
-                // (frames keep advancing while its slices yield) counts toward the stillness window
-                // — on the tactics screen the harvest alone usually covers StuckStillMs, making the
-                // pre-settle below cost no extra wait at all.
-                var pendingBefore = MainThreadDispatcher.Invoke(() =>
-                {
-                    if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
-                    return ctx.PendingCountsInWindow(startIndex, harvestEnd, null);
-                });
-                var outcome = HarvestFrom(startIndex);
+                var pendingBefore = new HarvestSlicer.PendingRows();
+                var outcome = HarvestFrom(startIndex, pendingBefore);
                 if (outcome == HarvestSlicer.Outcome.RowCountChanged)
                 {
                     // Rows were inserted or removed while the harvest was running, so the cache is a
                     // mosaic of two different tables and a data index no longer means one entity.
-                    // Throw it away and harvest once more against the settled table. The stall
-                    // snapshot describes the old table's indices — void it (the reader's own settle
-                    // path still covers every row).
+                    // Restart the ready rows and pending observations against the new indices.
                     ServerText.LogBackground("[StreamedTableLoader] rows changed mid-harvest; restarting once");
                     cache.Clear();
-                    pendingBefore.Clear();
-                    outcome = HarvestFrom(startIndex);
+                    pendingBefore = new HarvestSlicer.PendingRows();
+                    outcome = HarvestFrom(startIndex, pendingBefore);
                 }
                 if (outcome == HarvestSlicer.Outcome.ListUnreadable)
                 {
@@ -267,8 +285,8 @@ internal static class StreamedTableLoader
                     ServerText.LogBackground($"[StreamedTableLoader] harvest ended {outcome} with {cache.Count} row(s) cached");
                 // Batch pre-settle: the realized rows the harvest left behind are either still
                 // binding or stalled (see StuckStillMs). Rather than let the reader discover each
-                // stalled row alone — serially, a full row budget apiece — the pre-harvest snapshot
-                // above and the harvest's own duration form a shared stillness window over ALL of
+                // stalled row alone — serially, a full row budget apiece — the observations during harvest
+                // and the harvest's own duration form a shared stillness window over ALL of
                 // them at once (topped up with a sleep and a re-harvest only when the harvest ran
                 // faster than the window). Rows whose pending count did not move over the window are
                 // read at their honest current state — exactly what the reader's budget break would
@@ -280,18 +298,30 @@ internal static class StreamedTableLoader
                 // its players back to 26 empty selection slots waits 250ms
                 // separately for each permanently pending morale binder and
                 // spends the whole table budget before reaching the players.
-                void SettleWindow(int fromIndex, Dictionary<int, int> observedPending,
-                                  long observedAt, HarvestSlicer.Outcome harvestOutcome)
+                void SettleWindow(int fromIndex, HarvestSlicer.PendingRows observedPending,
+                                  HarvestSlicer.Outcome harvestOutcome)
                 {
-                    bool anyCandidate = false;
-                    foreach (var kv in observedPending)
-                        if (!cache.ContainsKey(kv.Key)) { anyCandidate = true; break; }
-                    if (harvestOutcome == HarvestSlicer.Outcome.Complete && anyCandidate)
+                    int candidate = -1;
+                    foreach (int index in observedPending.Indices)
+                        if (!cache.ContainsKey(index)) { candidate = index; break; }
+                    if (harvestOutcome == HarvestSlicer.Outcome.Complete && candidate >= 0)
                     {
-                        long stillLeft = StuckStillMs - (Environment.TickCount64 - observedAt);
+                        long stillLeft = observedPending.RemainingWait(Environment.TickCount64, StuckStillMs);
                         if (stillLeft > 0)
                         {
-                            Thread.Sleep((int)stillLeft);
+                            // Squad ratings and player search gauges can
+                            // settle together. The first ready row lets us
+                            // resume the sliced harvest without waiting out
+                            // the stalled-row budget. Every other row still
+                            // has to pass its own readiness check.
+                            bool sharedReadiness = playerSearch != null || MainThreadDispatcher.Invoke(() =>
+                                ElementBridge.IsInPanel(item.Table, "TeamSquadReport"));
+                            if (sharedReadiness)
+                                observedPending.WaitForReadyRow(StuckStillMs, RowReadyStepMs,
+                                    () => Environment.TickCount64,
+                                    () => MainThreadDispatcher.Invoke(() => ctx.PendingCellsAt(candidate)) == 0,
+                                    Thread.Sleep);
+                            else Thread.Sleep((int)stillLeft);
                             // Rows that finished binding during the top-up sleep are picked up ready,
                             // with their complete values, instead of being misread as stalled.
                             var again = HarvestFrom(fromIndex);
@@ -300,12 +330,24 @@ internal static class StreamedTableLoader
                                 // The window shifted or the list went unreadable mid-wait; the snapshot
                                 // no longer describes these rows. The reader's own path covers them.
                                 ServerText.LogBackground($"[StreamedTableLoader] pre-settle re-harvest ended {again}; leaving stalled rows to the reader");
-                                observedPending.Clear();
+                                return;
+                            }
+                            // A fast row does not prove the rest are ready.
+                            // Preserve the full budget for any still pending.
+                            if (sharedReadiness)
+                            {
+                                foreach (int index in observedPending.Indices)
+                                {
+                                    if (cache.ContainsKey(index)) continue;
+                                    stillLeft = observedPending.RemainingWait(Environment.TickCount64, StuckStillMs);
+                                    if (stillLeft > 0) Thread.Sleep((int)stillLeft);
+                                    break;
+                                }
                             }
                         }
                         var stalled = new List<int>();
-                        foreach (var kv in observedPending)
-                            if (!cache.ContainsKey(kv.Key)) stalled.Add(kv.Key);
+                        foreach (int index in observedPending.Indices)
+                            if (!cache.ContainsKey(index)) stalled.Add(index);
                         stalled.Sort();
                         for (int i = 0; i < stalled.Count; i += StalledReadRows)
                         {
@@ -330,7 +372,7 @@ internal static class StreamedTableLoader
                         }
                     }
                 }
-                SettleWindow(startIndex, pendingBefore, tHarvestStart, outcome);
+                SettleWindow(startIndex, pendingBefore, outcome);
                 // The row read gets whatever the list wait and the harvest left of the overall
                 // budget, so the total stays under the route's timeouts.
                 int rowBudget = (int)Math.Max(1000, TableLoadBudgetMs - (Environment.TickCount64 - start));
@@ -341,29 +383,27 @@ internal static class StreamedTableLoader
                 {
                     ScrollAndCheckReady = idx =>
                     {
+                        if (idx == pageEnd && totalRows >= 0) return idx < totalRows ? 0 : -1;
                         if (cache.ContainsKey(idx)) return 0;
-                        var observed = MainThreadDispatcher.Invoke(() =>
+                        bool realized = MainThreadDispatcher.Invoke(() =>
                         {
                             if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
-                            int pending = ctx.ScrollToRowPending(idx);
-                            return (pending, window: pending < 0 ? null
-                                : ctx.PendingCountsInWindow(idx, harvestEnd, cache.ContainsKey),
-                                at: Environment.TickCount64);
+                            return ctx.ScrollToRow(idx) != null;
                         });
+                        if (!realized) return -1;
                         // The scroll just realized a fresh window; harvest its already-bound rows so
                         // the rows after this one become cache hits. Sliced, and in its own dispatches
                         // rather than the scroll's: doing it inside the scroll was the second stall
                         // site (a measured 438ms hold turning to page 2). Landing a frame later also
                         // gives the freshly realized rows a frame to bind, so more of them are ready.
-                        if (observed.pending >= 0)
-                        {
-                            var harvest = HarvestFrom(idx);
-                            SettleWindow(idx, observed.window, observed.at, harvest);
-                            if (harvest != HarvestSlicer.Outcome.Complete)
-                                ServerText.LogBackground($"[StreamedTableLoader] post-scroll harvest at {idx} ended {harvest}");
-                            if (cache.ContainsKey(idx)) return 0;
-                        }
-                        return observed.pending;
+                        var window = new HarvestSlicer.PendingRows();
+                        var harvest = HarvestFrom(idx, window);
+                        SettleWindow(idx, window, harvest);
+                        if (harvest != HarvestSlicer.Outcome.Complete)
+                            ServerText.LogBackground($"[StreamedTableLoader] post-scroll harvest at {idx} ended {harvest}");
+                        // The sweep already checked the binding state. A
+                        // missing model must take the reader's normal poll.
+                        return cache.ContainsKey(idx) ? 0 : 1;
                     },
                     // The same stall rule as the batch pre-settle, per row, for rows the reader had
                     // to scroll in: a pending count that has sat still for StuckStillMs is a row the

@@ -50,6 +50,7 @@ internal static class PlayerNameRequests
     private static (SessionState State, string Session, int Reference)? Issuing;
     private const long AnswerTimeoutMs = 5000;
     private static int _received;
+    private static long _lastAnswerAt;
 
     /// <summary>
     /// The verified name for this person, or null. Asks the game the first time a person is seen in
@@ -82,10 +83,28 @@ internal static class PlayerNameRequests
         return NameFor(Entities, NativeScope("native-entities:"), parent, entity, reference.CombinedIndexAndType, owner);
     }
 
+    // A render or value snapshot already selected the exact interactive panels
+    // on this Unity dispatch. Reuse them for entity lookups within that read.
+    // Never retain the panel set across a native command or a streamed yield.
+    private static IReadOnlyList<InteractivePanels.PanelView> _readPanels;
+
+    internal readonly struct PanelRead : IDisposable
+    {
+        private readonly IReadOnlyList<InteractivePanels.PanelView> _previous;
+
+        internal PanelRead(IReadOnlyList<InteractivePanels.PanelView> panels)
+        {
+            _previous = _readPanels;
+            _readPanels = panels;
+        }
+
+        public void Dispose() => _readPanels = _previous;
+    }
+
     private static string NativeScope(string prefix)
     {
         var scope = new System.Text.StringBuilder(prefix);
-        foreach (var view in InteractivePanels.Current())
+        foreach (var view in _readPanels ?? InteractivePanels.Current())
         {
             var panel = view.Panel;
             var root = panel.m_bindingRoot?.TryCast<SI.Bindable.BindingRoot>();
@@ -151,6 +170,16 @@ internal static class PlayerNameRequests
         lock (Gate) return _received == 0 ? "" : "names:" + _received;
     }
 
+    // A name-only notification can reach the client after the render
+    // that already used it. Order it by the callback, not the SSE poll.
+    internal static long NameObservation(string previous, string current, long sampledAt)
+    {
+        if (previous == null || !ActionScreen.Matches(previous, current)) return sampledAt;
+        lock (Gate)
+            return _received > 0 && current.EndsWith("\u001fnames:" + _received, StringComparison.Ordinal)
+                ? _lastAnswerAt : sampledAt;
+    }
+
     private static void OnName(SI.Bindable.Bindings.Key key, SI.Core.TypedValue value)
     {
         try
@@ -182,6 +211,7 @@ internal static class PlayerNameRequests
                 // Both the one-shot request and its answer identify this exact record/session.
                 if (request.State.Session != request.Session) return;
                 request.State.Names[reference] = clean;
+                _lastAnswerAt = NativeValueRevision.Next();
                 _received++;
             }
         }

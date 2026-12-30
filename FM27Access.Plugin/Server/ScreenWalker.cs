@@ -22,10 +22,10 @@ internal static class ScreenWalker
     // after each navigation. Read live, never cached.
     internal static string ShapeSignature(object panelObj, bool excludeStreamedRows = false)
     {
-        var nodes = new List<(string name, int childCount)>();
+        var nodes = new ShapeNodes(excludeStreamedRows);
         if (TutorialContent.RootFor(panelObj) is VisualElement panel)
-            CollectShape(panel, nodes, excludeStreamedRows: excludeStreamedRows);
-        return ScreenShape.Compose(nodes);
+            CollectShape(panel, nodes);
+        return nodes.Signature();
     }
 
     // The aggregate shape across the interactive set (Phase 3, plan §7.4): each panel's own shape,
@@ -39,8 +39,24 @@ internal static class ScreenWalker
         return AggregateSignature.Combine(parts);
     }
 
-    private static void CollectShape(VisualElement el, List<(string name, int childCount)> nodes,
-        bool foldedContent = false, bool excludeStreamedRows = false, bool columnSummary = false,
+    internal static (string Full, string Walk) CaptureStreamedShapes(
+        IReadOnlyList<InteractivePanels.PanelView> set, bool titleWalkedAtRender = false)
+    {
+        var full = new List<string>(set.Count);
+        var walk = new List<string>(set.Count);
+        foreach (var pv in set)
+        {
+            var nodes = new ShapeNodes(captureBoth: true);
+            if (TutorialContent.RootFor(pv.Panel) is VisualElement panel)
+                CollectShape(panel, nodes);
+            full.Add(nodes.Signature());
+            if (!titleWalkedAtRender || !pv.IsTitleBar) walk.Add(nodes.Projection.Signature());
+        }
+        return (AggregateSignature.Combine(full), AggregateSignature.Combine(walk));
+    }
+
+    private static void CollectShape(VisualElement el, ShapeNodes nodes,
+        bool foldedContent = false, bool columnSummary = false,
         bool streamedContent = false)
     {
         if (!ElementBridge.IsVisible(el)) return;
@@ -49,11 +65,18 @@ internal static class ScreenWalker
         if (!columnSummary && typeName == "BindingExpect" && FindChildNamed(el, "frame0") is { } summaryLabels)
             columnSummary = HasChildNamed(el, "Frame 1000002441")
                 || CompactSummaryColumns(el, summaryLabels).Count > 0;
-        foldedContent |= typeName == "SIRadioButton" || el.name == "column-headers";
+        foldedContent |= typeName == "SIRadioButton" || el.name == "column-headers"
+            || (el.name == "CategoryEntry" && SetPieceInstructions.InEditor(el));
         // Conversation buttons can be recycled for a different native answer
         // while their layout and command-ready state remain identical.
         foldedContent |= typeName == "BindingExpect"
             && el.name is ("SpeakToMeetingAnswerActionButton" or "SpeakToOptionalActionButton");
+        // A recycled question or final agent reply can keep the same text
+        // element. Its links and the answer handles belong to this turn.
+        foldedContent |= el.name is "NPCBubbleFrame" or "HumanBubbleFrame" or "ExitButtonsVisible";
+        // A bonus threshold also names the amount, negotiability and removal
+        // controls in its own row. Refresh those labels together on edits.
+        foldedContent |= el.name == "add-on-list" && ElementBridge.IsInPanel(el, "ContractNegotiationTool");
         // Consolidated summaries have no standalone leaf ids in the unchanged
         // FM26 table HTML. Observe their captured captions/ratings through the
         // existing action settle gate so late native updates are not stranded.
@@ -64,11 +87,6 @@ internal static class ScreenWalker
         // A message row can acquire its native command after its text binds.
         // Observe that structural capability without treating a disabled real
         // command as information or forcing refreshes for ordinary selections.
-        if (typeName == "SIButton" && el.name == "NewsItemButton")
-            // Filters can replace the command owner while retaining identical
-            // labels/structure. The old native button must not remain served.
-            nodes.Add(("message-action-ready:" + el.Pointer, Adapters.MessageButtonAdapter.HasNativeAction(
-                el.TryCast<SI.Bindable.SIButton>()) ? 1 : 0));
         // A native button can finish binding its callback after its caption and
         // children arrive (shared confirmation dialogs do this). That changes
         // readonly content into a command without changing the visual tree.
@@ -78,6 +96,10 @@ internal static class ScreenWalker
         if (typeName == "SIButton")
         {
             var button = el.TryCast<SI.Bindable.SIButton>();
+            // Filters can replace a message's command owner without changing
+            // the row's label or structure. Preserve both readiness signals.
+            if (el.name == "NewsItemButton")
+                nodes.Add(("message-action-ready:" + el.Pointer, Adapters.MessageButtonAdapter.HasNativeAction(button) ? 1 : 0));
             nodes.Add((streamedContent ? "button-command-ready" : "button-command-ready:" + el.Pointer,
                 button != null && (button.CanSubmit || Adapters.NativeButtonCommand.HasBoundCommand(el)) ? 1 : 0));
         }
@@ -86,17 +108,19 @@ internal static class ScreenWalker
         // window does not invalidate content captured by that earlier walk.
         // Full SSE shape observation still includes them; only the cross-frame
         // walk/render boundary excludes them. The loader validates its schema.
-        if (excludeStreamedRows && typeName == "StreamedTable")
+        if (typeName == "StreamedTable")
         {
             // The results title can bind before the new stat column when
             // this card reuses its table. Keep the actual column header in
             // the compose check while excluding the rows the harvest moves.
-            if (Adapters.CompetitionStatsCategoryAdapter.IsResultsTable(el)
+            var projected = nodes.ExcludeStreamedRows ? nodes : nodes.Projection;
+            if (projected != null && Adapters.CompetitionStatsCategoryAdapter.IsResultsTable(el)
                 && FindChildNamed(el, "ScrollView_Headers") is { } headers)
-                CollectShape(headers, nodes, foldedContent: true, streamedContent: true);
-            return;
+                CollectShape(headers, projected, foldedContent: true, streamedContent: true);
+            nodes = nodes.TableChildren();
+            if (nodes == null) return;
+            streamedContent = true;
         }
-        streamedContent |= typeName == "StreamedTable";
         // Live match charts draw their series as geometry, without adding a
         // text leaf per sample. Reuse the structural update gate for actual
         // new chances/changed momentum, not a continuously advancing clock.
@@ -144,8 +168,8 @@ internal static class ScreenWalker
             nodes.Add(("stars-ready", stars.m_minValueReady && stars.m_maxValueReady ? 1 : 0));
             if (columnSummary)
             {
-                nodes.Add(("summary-stars-min", (int)Adapters.StarRatingHelper.MinValueProperty.GetValue(stars)));
-                nodes.Add(("summary-stars-max", (int)Adapters.StarRatingHelper.MaxValueProperty.GetValue(stars)));
+                nodes.Add(("summary-stars-min", stars.m_minValue));
+                nodes.Add(("summary-stars-max", stars.m_maxValue));
             }
         }
         // FM27's SIEnabled binding wrappers change dependent fields without
@@ -165,7 +189,7 @@ internal static class ScreenWalker
         if (typeName == "SIText" && (foldedContent || Adapters.CompetitionStatsCategoryAdapter.IsResultsTitle(el)))
             nodes.Add(("folded-label:" + (el.TryCast<TextElement>()?.text ?? ""), 0));
         for (int i = 0; i < childCount; i++)
-            CollectShape(el.hierarchy[i], nodes, foldedContent, excludeStreamedRows, columnSummary, streamedContent);
+            CollectShape(el.hierarchy[i], nodes, foldedContent, columnSummary, streamedContent);
     }
 
     // Walk the active panel into ordered render items: navigation stops and tables.
@@ -841,41 +865,47 @@ internal static class ScreenWalker
     // way on purpose.
     private const string RecruitmentFocusPanel = "RecruitmentFocusTool";
 
-    // Consolidates the focus radio group into a table. Each option holds exactly three texts in tree
-    // order — name, status, matched count — and anything else declines the whole list back to the
-    // plain radiogroup, which still reads every value; only the column names are given up.
-    //
-    // The radios keep their own adapters and a shared HTML name, so the table is still one
-    // single-select group: putting them in cells adds column context without costing the radio
-    // semantics. Same shape as the staff table on the Scouting Assignments card.
+    // FM27 groups focuses by status above the list. Each radio carries a name,
+    // localized results and its own commands. The older layout includes a status.
     private static bool TryEmitFocusList(VisualElement group, List<IAccessibleElement> radios,
         List<List<IAccessibleElement>> extras, List<List<IAccessibleElement>> subGroups, List<RenderItem> items)
     {
-        // Per-option action controls or nested sub-options have nowhere to go in these three
-        // columns; the radiogroup renderer handles both, so hand it back rather than drop them.
-        foreach (var e in extras) if (e.Count > 0) return false;
         foreach (var s in subGroups) if (s.Count > 0) return false;
 
         var rows = new List<FocusRow>(radios.Count);
-        foreach (var radio in radios)
+        bool hasActions = false;
+        int columns = 0;
+        for (int i = 0; i < radios.Count; i++)
         {
-            var backing = (radio as Adapters.PluginAdapterBase)?.BackingElement;
+            var backing = (radios[i] as Adapters.PluginAdapterBase)?.BackingElement;
             if (backing == null) return FocusListDeclined("a focus option had no backing element");
 
             var texts = new List<VisualElement>();
             CollectDescendantsOfType(backing, "SIText", texts, 12);
-            if (texts.Count != 3) return FocusListDeclined($"a focus option held {texts.Count} texts, expected 3");
+            if (texts.Count == 2 && FindDescendantNamed(backing, "focus-actions-buttons") == null)
+                return false;
+            if (i == 0) columns = texts.Count;
+            if (texts.Count != columns || columns is not (2 or 3))
+                return FocusListDeclined("inconsistent focus columns");
 
             string name = ReadTextOrNull(texts[0]);
-            string status = ReadTextOrNull(texts[1]);
-            string matched = ReadTextOrNull(texts[2]);
-            if (name == null || status == null || matched == null)
+            string status = columns == 3 ? ReadTextOrNull(texts[1]) : null;
+            string results = ReadTextOrNull(texts[columns - 1]);
+            if (name == null || results == null || (columns == 3 && status == null))
                 return FocusListDeclined("a focus option had an unreadable value");
 
-            rows.Add(new FocusRow { Radio = radio, Name = name, Status = status, Matched = matched });
+            hasActions |= extras[i].Count > 0;
+            rows.Add(new FocusRow
+            {
+                Radio = radios[i], Name = name, Status = status, Results = results, Actions = extras[i]
+            });
         }
 
-        items.Add(new FocusListItem { Group = group, Rows = rows });
+        var headers = new List<string> { "Selection", "Focus" };
+        if (columns == 3) headers.AddRange(new[] { "Status", "Matched" });
+        else headers.Add("Results");
+        if (hasActions) headers.Add("Actions");
+        items.Add(new FocusListItem { Group = group, Rows = rows, Headers = headers.ToArray(), HasActions = hasActions });
         return true;
     }
 
@@ -4027,6 +4057,13 @@ internal static class ScreenWalker
                     currentRoot = root;
                     currentTarget = target;
                     row = new ContractTermRow();
+                    if (FindAncestorNamed(root, "add-on-list") != null)
+                    {
+                        // This variant folds the primary text into the value
+                        // control. Read it straight from this row's TextFrame.
+                        row.Term = ReadConditionParentTerm(root);
+                        row.IsAddOn = true;
+                    }
                     if (target)
                     {
                         row.IsCondition = true;
@@ -4091,6 +4128,13 @@ internal static class ScreenWalker
     private static VisualElement FindNativeTermFrame(VisualElement root, int depth)
     {
         if (root == null || depth > 4) return null;
+        // Contract bonuses and clauses put the lock, title/values and
+        // remove command in three sibling branches of the row wrapper.
+        if (root.name == ContractRowWrapperName && FindAncestorNamed(root, "add-on-list") != null
+            && FindDirectChildNamed(root, "LeftFrame") is { } left && HasChildNamed(left, "lock-button-enabled")
+            && FindDirectChildNamed(root, "MainFrame") is { } main
+            && HasChildNamed(main, "TextFrame") && HasChildNamed(main, "RightFrame")
+            && HasChildNamed(root, "remove-button-enabled")) return main;
         for (int i = 0; i < root.hierarchy.childCount; i++)
         {
             var child = root.hierarchy[i];
@@ -4878,6 +4922,21 @@ internal static class ScreenWalker
         // and the name checks below evaluate ~20 of them for a typical fall-through node — ~50k
         // marshals per /body on a large screen. Same precedent as the il2cppType hoist further down.
         var elName = el.name;
+        // The match header's notification sits inside the score bug. Its two
+        // captions and command buttons belong to the active side of the switch.
+        if (elName == "PendingChanges" && el.hierarchy.parent?.name == "PendingChangesSwitch"
+            && ElementBridge.IsInPanel(el, "OverviewHeader"))
+        {
+            var texts = new List<VisualElement>();
+            CollectDescendantsOfType(el, "SIText", texts, 12);
+            foreach (var text in texts)
+                items.Add(new StopItem { Element = new Adapters.TextAdapter(text), HeadingLevel = text == texts[0] ? 2 : 0 });
+            var buttons = new List<VisualElement>();
+            CollectDescendantsOfType(el, "SIButton", buttons, 12);
+            foreach (var button in buttons)
+                items.Add(new StopItem { Element = new Adapters.ButtonAdapter(button) });
+            return;
+        }
         if (elName == "servers" && OnlineLobbySurface.ServerSearchStatus(el) is { } status)
         {
             items.Add(new StopItem { Element = new OnlineLobbySurface.SearchStatus(status) });
@@ -4971,7 +5030,8 @@ internal static class ScreenWalker
         // read failed its table holds only the printed series, so state that the rest are drawn
         // alone; the note is a radar's only, since other charts share this legend template. Fall
         // through so the legend's names still read.
-        if (elName == RadarLegendContainer)
+        if (elName == RadarLegendContainer
+            || elName == "attributes-key" && ElementBridge.IsInPanel(el, RadarCardObservation.SpiderPanelName))
         {
             if (items.Count > 0 && items[^1] is SyntheticTableItem chartTable
                 && (chartTable.NamesLegend || RadarSeriesReader.HeadersNameLegend(chartTable.Headers, el)))
@@ -5413,6 +5473,8 @@ internal static class ScreenWalker
             return;
         }
 
+        if (elName == "LeagueTable" && MatchReportTiles.TryEmitPreMatchLeague(el, items)) return;
+
         // An attributes list — a streamed list whose realized rows are clickable attribute rows
         // (the player report's Technical / Set Pieces / Mental / Physical columns) — consolidates
         // into one two-column semantic table (attribute button | value) instead of a flat run of
@@ -5545,14 +5607,7 @@ internal static class ScreenWalker
             var radios = TryCollectRadioGroup(el, parentClassification, radioExtras, radioSubGroups);
             if (radios != null)
             {
-                // The Recruitment Focus tool's focus list is this same single-select group, but each
-                // option carries three values the radio's label runs together — "French National, In
-                // Progress, 14" — leaving the count with nothing to say what it counts. Render it as
-                // the same shape the Scouting Assignments card's staff list uses: a table with a
-                // selection column, so every value sits under a named column. Declines to the plain
-                // radiogroup when the row shape does not hold. Taken before the empty check, because
-                // an empty focus list is exactly the case that must say something rather than leave
-                // the section silent.
+                // Handle the empty focus list before the generic empty-group check.
                 if (ElementBridge.IsInPanel(el, RecruitmentFocusPanel)
                     && TryEmitFocusList(el, radios, radioExtras, radioSubGroups, items))
                     return;
@@ -5640,7 +5695,9 @@ internal static class ScreenWalker
                 string label = FindSegmentedRowSiblingLabel(el);
                 if (!string.IsNullOrEmpty(label))
                     SuppressFoldedLabelStops(items, new[] { label });
-                items.Add(new RadioGroupItem { Group = el, Radios = segments, Label = label });
+                // Scenario and delivery replace the instructions on this same screen.
+                items.Add(new RadioGroupItem { Group = el, Radios = segments, Label = label,
+                    RefreshOnChange = SetPieceInstructions.InEditor(el) });
                 return;
             }
         }
@@ -5653,7 +5710,8 @@ internal static class ScreenWalker
             var segments = CollectTickSegmentedOptions(el);
             if (segments.Count >= 2)
             {
-                items.Add(new RadioGroupItem { Group = el, Radios = segments, Label = "Preview side" });
+                items.Add(new RadioGroupItem { Group = el, Radios = segments, Label = "Preview side",
+                    RefreshOnChange = SetPieceInstructions.InEditor(el) });
                 return;
             }
         }
@@ -5671,7 +5729,7 @@ internal static class ScreenWalker
         // table; the rest resolve to it and are consumed. A shape mismatch falls through to the
         // generic walk, so the chips never disappear.
         if (elTypeName == "FMDraggableObject"
-            && ElementBridge.IsInPanel(el, SetPieceInstructions.PanelName)
+            && SetPieceInstructions.InEditor(el)
             && FindDescendantNamed(el, "tk-txt") != null)
         {
             try
@@ -5981,19 +6039,7 @@ internal static class ScreenWalker
                 // Headers bind synchronously and are cheap; the row data is streamed and bound
                 // asynchronously, so it is read off this main-thread walk by StreamedTableLoader
                 // (which spans frames). Carry the context so the loader can drive it.
-                var ctx = new Contexts.TableContext(el, new ClassificationCache());
-                items.Add(new TableItem
-                {
-                    Table = el,
-                    Context = ctx,
-                    Headers = ctx.GetHeaders(),
-                    Caption = Adapters.CalendarFixturePresentation.TableCaption(el)
-                        ?? Adapters.CompetitionStatsCategoryAdapter.ResultsTableLabel(el),
-                    // Walked here (on the main thread) because the loader that needs it to look up
-                    // this table's page runs on the request thread.
-                    Path = ServerHandles.IdentityPath(el),
-                    MultiSelect = ctx.IsMultiSelect(),
-                });
+                items.Add(CaptureTable(el));
             }
             catch (Exception ex) { Log.Warn($"[AccessibilityServer] Table walk failed: {ex.Message}"); }
             return;
@@ -7096,7 +7142,8 @@ internal static class ScreenWalker
     // presentation.
     private static readonly string[] SetPiecePanelNames =
     {
-        "OnThePitchSetPiecesTool", "SetPieceInstructionPopupCard", SetPieceTakers.PanelName,
+        SetPieceInstructions.PanelName, SetPieceInstructions.MatchPanelName,
+        "SetPieceInstructionPopupCard", SetPieceTakers.PanelName,
     };
 
     private static bool InSetPiecePanel(VisualElement el)
@@ -8249,6 +8296,7 @@ internal static class ScreenWalker
         }
 
         bool training = IsTrainingCalendar(weeksContainer);
+        var preview = weeks.Count == 1 ? Contexts.CalendarTree.ReadTrainingWeek(weeksContainer, weeks[0]) : default;
 
         var rows = new List<CalendarWeekRow>(weeks.Count);
         foreach (var week in weeks)
@@ -8258,8 +8306,12 @@ internal static class ScreenWalker
             {
                 var dayCell = week.Days[col];
                 if (dayCell == null) continue;
-                try { row.Days[col] = BuildCalendarDay(dayCell, col, training,
-                    weeksContainer.GetIl2CppType().Name == "Calendar"); }
+                try
+                {
+                    row.Days[col] = BuildCalendarDay(dayCell, col, training,
+                        weeksContainer.GetIl2CppType().Name == "Calendar");
+                    if (preview.Dates != null) row.Days[col].DateText = preview.Dates[col];
+                }
                 catch (Exception ex) { Log.Warn($"[AccessibilityServer] Calendar day build failed, skipping cell: {ex.Message}"); }
             }
             if (week.FocusCard != null)
@@ -8277,7 +8329,7 @@ internal static class ScreenWalker
             rows.Add(row);
         }
         items.Add(new CalendarItem { Weeks = rows,
-            WeekdayLabels = Contexts.CalendarTree.ReadWeekdayLabels(weeksContainer) });
+            WeekdayLabels = preview.Labels ?? Contexts.CalendarTree.ReadWeekdayLabels(weeksContainer) });
     }
 
     // The calendar consolidation knows its container, so it tests the Training tab once per calendar
@@ -9384,6 +9436,7 @@ internal static class ScreenWalker
     // dropdown the target count.
     internal sealed class ContractTermRow
     {
+        public bool IsAddOn;
         public string Term;
         public string ParentTerm;
         public bool IsCondition;
@@ -9742,25 +9795,19 @@ internal static class ScreenWalker
         public List<ScoutFocusRow> Rows;
     }
 
-    // One recruitment focus in the Recruitment Focus tool's master list: its own radio, plus the
-    // three values the option carries. "Matched" is the game's own word for the count — it is the
-    // number its Matched tab reports for that focus (verified live: the focus showing 14 has
-    // "Matched (14)" and 0 players being scouted, so the count is matches, not scouting activity).
     internal sealed class FocusRow
     {
         public IAccessibleElement Radio;
         public string Name;
         public string Status;
-        public string Matched;
+        public string Results;
+        public List<IAccessibleElement> Actions;
     }
 
-    // The Recruitment Focus tool's focus list as a table, deliberately the same shape as the staff
-    // table on the Scouting Assignments card: a selection column, then a named column per value.
     internal sealed class FocusListItem : RenderItem
     {
-        // Mod chrome except "Matched", which is the game's own tab word. Shared by the HTML and
-        // reading-view renderers so the two cannot drift.
-        internal static readonly string[] Headers = { "Selection", "Focus", "Status", "Matched" };
+        public string[] Headers;
+        public bool HasActions;
 
         // No focus survives the filter (or the club has none). Named for the filter, because the
         // list is scoped by the status dropdown above it and an empty list otherwise reads as
@@ -9878,6 +9925,21 @@ internal static class ScreenWalker
             var parts=new List<RenderItem>();WalkRec(cell,null,parts);cells.Add(parts);
         }
         if(cells.Exists(c=>c.Count>0))item.Footer=cells;
+    }
+
+    internal static TableItem CaptureTable(VisualElement table)
+    {
+        var ctx = new Contexts.TableContext(table, new ClassificationCache());
+        return new TableItem
+        {
+            Table = table,
+            Context = ctx,
+            Headers = ctx.GetHeaders(),
+            Caption = Adapters.CalendarFixturePresentation.TableCaption(table)
+                ?? Adapters.CompetitionStatsCategoryAdapter.ResultsTableLabel(table),
+            Path = ServerHandles.IdentityPath(table),
+            MultiSelect = ctx.IsMultiSelect(),
+        };
     }
 
     internal sealed class TableItem : RenderItem

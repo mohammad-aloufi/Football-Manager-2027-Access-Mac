@@ -94,6 +94,10 @@ internal static class MessageViewSurface
     internal static void ObserveNativeSelection(VisualElement top)
     {
         if (_nativeSelection is not { } pending) return;
+        // During a report change the foreground lookup can briefly see only
+        // the shared title bar. It is neither a destination nor a navigation away.
+        if (top is SI.Bindable.Panel panel && FM27PanelCatalog.IsTitleBar(panel))
+            top = null;
         if (!NativeSelectionPending || (top != null && top.Pointer != pending.Source && top.name != PanelName))
         {
             _nativeSelection = null;
@@ -141,12 +145,12 @@ internal static class MessageViewSurface
     /// look, so a push that happens between two looks is caught by the later one; observing per panel
     /// load would put game reflection on a hot path for no extra correctness.
     /// </summary>
-    internal static void ObserveHistory()
+    internal static int? ObserveHistory()
     {
-        ReplacedMessageHistory.Observe();
-        var live = GameHistory.TryRead();
+        var live = ReplacedMessageHistory.Observe(readCursor: true);
         if (live != null)
             MessageViewHistory.Current.Observe(live.Value.Index, live.Value.Count, live.Value.Shape);
+        return live?.Index;
     }
 
     /// <summary>Folded into the screen token so the SSE poll re-renders on open and close. The
@@ -314,7 +318,9 @@ internal static class MessageViewSurface
                     Degrade.Note($"message view: pane never showed \"{expected}\" within budget");
                     return "Message did not open.";
                 }
-                System.Threading.Thread.Sleep(OpenStepMs);
+                // Poll on the next available frame while the player is waiting
+                // for the body. Keep the native flip, identity and deadline checks.
+                System.Threading.Thread.Sleep(16);
             }
         }
         catch (Exception ex)

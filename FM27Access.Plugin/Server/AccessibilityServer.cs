@@ -672,7 +672,10 @@ internal static class AccessibilityServer
 
     private sealed class ForegroundOpeningException : Exception { }
 
-    private static (string body, string title, string token, string shape, string language) ComposeBody(bool noteShape = false)
+    private readonly record struct BodyHistory(int? Index, string Origin, long ReadAt, bool Message);
+
+    private static (string body, string title, string token, string shape, string language,
+        BodyHistory? history) ComposeBody(bool noteShape = false)
     {
         long deadline = Environment.TickCount64 + ComposeTimeoutMs;
         do
@@ -688,17 +691,22 @@ internal static class AccessibilityServer
         // A genuinely slow native opening retains ordinary loading feedback,
         // not the background title/controls or a fabricated successful command.
         string loading = ServerText.Escape(LoadingMessage);
-        return ($"<div data-fm-native-loading><h1>{loading}</h1></div>", LoadingMessage, "?", null, "en");
+        return ($"<div data-fm-native-loading><h1>{loading}</h1></div>", LoadingMessage, "?", null, "en", null);
     }
 
-    private static (string body, string title, string token, string shape, string language) ComposeCurrentBody(bool noteShape)
+    private static (string body, string title, string token, string shape, string language,
+        BodyHistory? history) ComposeCurrentBody(bool noteShape)
     {
 #if FM27_DEVELOPER_TOOLS
         var composeTiming = System.Diagnostics.Stopwatch.StartNew();
 #endif
         string language = "und";
+        BodyHistory? history = null;
+        long readAt = 0;
         string messageKey = null;
         IntPtr messagePage = IntPtr.Zero;
+        InteractivePanels.PanelView? deferredTitle = null;
+        ScreenWalker.TableItem playerSearch = null;
         // fastBody is non-null only on the fast path (RenderSectionsToBody never returns null), so it
         // doubles as the "already rendered, skip the streamed phase" signal.
         var (sections, title, token, fastBody, fastShape) = MainThreadDispatcher.Invoke(() =>
@@ -892,8 +900,12 @@ internal static class AccessibilityServer
                         }
                         string rendered = RenderSectionsToBody(msgBuilt, preservePageHandles: true);
                         MessageViewSurface.CompleteDelivery();
-                        return (msgBuilt, msg.Title, msgToken,
-                                rendered, (string)null);
+                        // Capture the receipt and cursor while the verified pane is still
+                        // on this frame. A separate dispatch can race the next selection.
+                        var currentPanels = noteShape ? InteractivePanels.Current() : null;
+                        var shape = CaptureComposedShape(currentPanels);
+                        if (noteShape) history = ReadBodyHistory(msgToken, message: true, panels: currentPanels);
+                        return (msgBuilt, msg.Title, msgToken, rendered, shape);
                     }
                 }
             }
@@ -904,9 +916,14 @@ internal static class AccessibilityServer
             }
 
             var panels = InteractivePanels.Current();
+            if (NavigatorIndex.ReportOpening(panels)) throw new ForegroundOpeningException();
+            using var nameRead = new PlayerNameRequests.PanelRead(panels);
             var active = NavigationManager.GetActivePanel();
 
             string tok = ServerText.ScreenToken(panels);
+            // Order this observation before the walk, including the streamed
+            // path. A later event during a harvest may carry newer content.
+            if (noteShape) readAt = NativeValueRevision.Next();
             // A screen change resets every table to page 1: the pages the player chose belong to the
             // screen they chose them on. Done before ANY page is read — the streamed load further
             // down, and the walk below, which pages the consolidated fixtures tables as it builds
@@ -914,6 +931,15 @@ internal static class AccessibilityServer
             TablePages.SyncScreen(tok);
 
             var built = new List<(object Panel, string Title, bool IsTitleBar, bool IsOverlay, List<ScreenWalker.RenderItem> Items)>();
+            // The title bar can finish binding during the squad or player
+            // search harvest. Read it beside the final render and retain
+            // the cross-frame structure check for the report itself.
+            if (panels.Count == 2 && panels[0].IsTitleBar && panels[0].Panel.name == "OverviewTitleBar"
+                && panels[1].Panel.name is "TeamSquadReport" or "PlayerSearchReport")
+            {
+                deferredTitle = panels[0];
+                panels = panels.GetRange(1, 1);
+            }
             foreach (var pv in panels)
             {
                 // Nobody is waiting for this compose any more (its caller timed out and already
@@ -924,25 +950,41 @@ internal static class AccessibilityServer
                 // Each panel walks under its own profile (hide rules differ per panel); restore the
                 // speech panel's profile afterwards so the shared global is left as speech expects.
                 ActivateProfileFor(pv.Panel);
-                built.Add((pv.Panel, pv.Title, pv.IsTitleBar, pv.IsOverlay, HtmlRenderer.WalkPanel(pv.Panel)));
+                // The recommendations below the database can bind during
+                // the harvest. Start with only the native grid, then walk
+                // its surrounding controls once on the render frame.
+                if (deferredTitle != null && pv.Panel.name == "PlayerSearchReport")
+                    playerSearch = FindPlayerSearchTable(pv.Panel);
+                var items = playerSearch == null ? HtmlRenderer.WalkPanel(pv.Panel)
+                    : new List<ScreenWalker.RenderItem> { playerSearch };
+                built.Add((pv.Panel, pv.Title, pv.IsTitleBar, pv.IsOverlay, items));
             }
             ActivateProfileFor(active);
             MoveMatchControllerToggleToPageEnd(built);
 
             // The browser tab title is the foremost (highest-layer) panel's name; no page <h1>.
-            string ttl = panels.Count > 0 ? panels[panels.Count - 1].Title : "Screen";
+            string ttl = built.Count > 0 ? built[^1].Title : "Screen";
             // Fast path: render in this same Invoke when nothing needs the cross-frame streamed load.
             // The post-load restructure still runs — a screen with no streamed table reaches the
             // renderer from here and would otherwise skip it entirely.
             bool streamed = HasStreamedTable(built);
+            if (!streamed && deferredTitle != null)
+            {
+                InsertTitleBar(built, deferredTitle.Value);
+                panels.Insert(0, deferredTitle.Value);
+                deferredTitle = null;
+            }
             if (!streamed)
                 foreach (var (panel, _, _, _, sectionItems) in built)
                     ScreenWalker.RestructureLoadedTables(sectionItems, panel);
             string body = streamed ? null : RenderSectionsToBody(built, withScoreHeading: true);
+            if (!streamed) LiveValues.RenderedToken = tok;
             // Preserve the walked structure across a streamed load. Native
             // children can finish binding on intervening frames, after their
             // render items were captured but before the final shape is noted.
-            string shp = noteShape ? CaptureComposedShape(panels, excludeStreamedRows: streamed) : null;
+            string shp = noteShape && playerSearch == null
+                ? CaptureComposedShape(panels, excludeStreamedRows: streamed) : null;
+            if (noteShape && !streamed) history = ReadBodyHistory(tok, readAt);
             return (built, ttl, tok, body, shp);
         }, ComposeTimeoutMs);
 
@@ -950,7 +992,7 @@ internal static class AccessibilityServer
         Log.Debug($"[ComposeTiming] capture={composeTiming.ElapsedMilliseconds}ms streamed={fastBody == null} sections={sections.Count}");
 #endif
         if (fastBody != null)
-            return (fastBody, title, token, fastShape, language);
+            return (fastBody, title, token, fastShape, language, history);
 
         // Streamed path: load each streamed table across frames, then render in a second Invoke.
         // Each section's loads run under that section's own profile: streamed rows bake their cell
@@ -974,7 +1016,7 @@ internal static class AccessibilityServer
 #if FM27_DEVELOPER_TOOLS
                     var tableTiming = System.Diagnostics.Stopwatch.StartNew();
 #endif
-                    StreamedTableLoader.Load(t);
+                    StreamedTableLoader.Load(t, t == playerSearch ? (VisualElement)panel : null);
 #if FM27_DEVELOPER_TOOLS
                     Log.Debug($"[ComposeTiming] table={tableTiming.ElapsedMilliseconds}ms rows={t.Rows?.Count} columns={t.Headers.Count}");
 #endif
@@ -1025,7 +1067,8 @@ internal static class AccessibilityServer
             // Ordinary navigation and simulation can also replace or rebind
             // the reporting panel mid-harvest. Do not publish the previous
             // screen or overwrite its replacement's registered controls.
-            if (!ActionScreen.Matches(token, ServerText.ScreenToken(foreground)))
+            var currentToken = ServerText.ScreenToken(foreground);
+            if (!ActionScreen.Matches(token, currentToken))
                 throw new ForegroundOpeningException();
             if (foreground.Count == 1 && foreground[0].IsOverlay
                 && (foreground.Count != sections.Count
@@ -1033,6 +1076,32 @@ internal static class AccessibilityServer
                         || prior.Pointer != view.Panel.Pointer).Any())) throw new ForegroundOpeningException();
             if (language != DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage))
                 throw new InvalidOperationException("The game language changed while this screen was loading.");
+            using var nameRead = new PlayerNameRequests.PanelRead(foreground);
+            if (deferredTitle != null)
+            {
+                if (foreground.Count != 2 || !foreground[0].IsTitleBar
+                    || foreground[0].Panel.Pointer != deferredTitle.Value.Panel.Pointer
+                    || foreground[1].Panel.Pointer != ((SI.Bindable.Panel)sections[0].Panel).Pointer)
+                    throw new ForegroundOpeningException();
+                if (playerSearch != null)
+                {
+                    // The surrounding controls are only read now. Include
+                    // any name answers received before this final walk.
+                    if (token != currentToken)
+                    {
+                        token = currentToken;
+                        readAt = NativeValueRevision.Next();
+                    }
+                    ActivateProfileFor(foreground[1].Panel);
+                    var items = HtmlRenderer.WalkPanel(foreground[1].Panel);
+                    ActivateProfileFor(NavigationManager.GetActivePanel());
+                    if (!AttachPlayerSearchRows(items, playerSearch))
+                        throw new ForegroundOpeningException();
+                    sections[0].Items.Clear();
+                    sections[0].Items.AddRange(items);
+                }
+                InsertTitleBar(sections, foreground[0]);
+            }
             ReadLateRows(sections, watch: noteShape);
             // Consolidations that need the rows a streamed table only has once the load above has
             // run: the walk can mark what belongs together, but not join it.
@@ -1043,22 +1112,23 @@ internal static class AccessibilityServer
             // streamed path must preserve them exactly as its inline render did.
             string b = RenderSectionsToBody(sections, preservePageHandles: MessageViewSurface.IsOpen(),
                                             withScoreHeading: true);
+            LiveValues.RenderedToken = token;
             if (messageKey != null) MessageViewSurface.CompleteDelivery();
-            var currentPanels = noteShape ? InteractivePanels.CurrentOrNull() : null;
-            string s = noteShape ? CaptureComposedShape(currentPanels) : null;
+            var currentPanels = noteShape ? InteractivePanels.Current() : null;
+            var (s, walkedShape) = CaptureStreamedShapes(currentPanels, deferredTitle != null);
             // The final native shape does not prove that the earlier walk
             // contained its new content. Reuse the bounded FM26 marker retry;
             // otherwise the settle gate suppresses the needed re-read because
             // it sees this final shape as already served to the companion.
-            string walkedShape = noteShape ? CaptureComposedShape(currentPanels, excludeStreamedRows: true) : null;
-            if (fastShape != null && walkedShape != null && fastShape != walkedShape)
+            if (fastShape != null && fastShape != walkedShape)
                 b += HtmlRenderer.ProvisionalComment;
+            if (noteShape) history = ReadBodyHistory(token, readAt, messageKey != null, currentPanels);
             return (b, s);
         }, ComposeTimeoutMs);
 #if FM27_DEVELOPER_TOOLS
         Log.Debug($"[ComposeTiming] complete={composeTiming.ElapsedMilliseconds}ms");
 #endif
-        return (streamedBody, title, token, streamedShape, language);
+        return (streamedBody, title, token, streamedShape, language, history);
     }
 
     // The game can fill a cell after its row was read, for example the name of a staff job. The shape
@@ -1167,6 +1237,59 @@ internal static class AccessibilityServer
         {
             Log.Warn($"[Compose] shape capture failed, skipping restructure suppression: {ex.Message}");
             return null;
+        }
+    }
+
+    private static ScreenWalker.TableItem FindPlayerSearchTable(VisualElement panel)
+    {
+        var tables = NativeTreeQuery.All<SI.Bindable.StreamedTable>(panel);
+        tables.RemoveAll(table => !ElementBridge.IsVisibleInHierarchy(table));
+        if (tables.Count != 1 || tables[0].name != "playertable") return null;
+        return ScreenWalker.CaptureTable(tables[0]);
+    }
+
+    private static bool AttachPlayerSearchRows(List<ScreenWalker.RenderItem> items, ScreenWalker.TableItem loaded)
+    {
+        ScreenWalker.TableItem current = null;
+        foreach (var item in items)
+        {
+            if (!IsStreamedItem(item)) continue;
+            if (current != null || item is not ScreenWalker.TableItem table) return false;
+            current = table;
+        }
+        if (current == null || current.Table.Pointer != loaded.Table.Pointer || current.Path != loaded.Path
+            || current.MultiSelect != loaded.MultiSelect || !StreamedTableLoader.SameHeaders(current, loaded))
+            return false;
+        current.Rows = loaded.Rows;
+        current.Page = loaded.Page;
+        current.PageCount = loaded.PageCount;
+        current.Truncated = loaded.Truncated;
+        ScreenWalker.ReadTableFooter(current);
+        return true;
+    }
+
+    private static void InsertTitleBar(
+        List<(object Panel, string Title, bool IsTitleBar, bool IsOverlay, List<ScreenWalker.RenderItem> Items)> sections,
+        InteractivePanels.PanelView title)
+    {
+        ActivateProfileFor(title.Panel);
+        var items = HtmlRenderer.WalkPanel(title.Panel);
+        ActivateProfileFor(NavigationManager.GetActivePanel());
+        sections.Insert(0, (title.Panel, title.Title, title.IsTitleBar, title.IsOverlay, items));
+    }
+
+    private static (string Full, string Walk) CaptureStreamedShapes(
+        IReadOnlyList<InteractivePanels.PanelView> set, bool titleWalkedAtRender)
+    {
+        if (set == null) return default;
+        try
+        {
+            return ScreenWalker.CaptureStreamedShapes(set, titleWalkedAtRender);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"[Compose] Streamed shape capture failed, skipping restructure suppression: {ex.Message}");
+            return default;
         }
     }
 
@@ -1309,12 +1432,12 @@ internal static class AccessibilityServer
                     && !string.Equals(caption, secTitle, StringComparison.OrdinalIgnoreCase))
                     as ScreenWalker.StopItem
                 : null;
+            // The friendly form is the entire page while open. Leave its main
+            // landmark unnamed so the native heading supplies the title once.
+            bool friendlyForm = covering && !nativeDialogOnly && panelName == "ArrangeFriendlyCard";
             if (nativeDialogOnly || covering)
             {
-                // Keep the native overlay's focus/return identity without an
-                // extra main landmark. FM26 uses the actual section heading
-                // alone; a landmark repeats that stop in screen-reader reading.
-                sb.Append("<div ");
+                sb.Append(friendlyForm ? "<main " : "<div ");
                 if (nativeDialogOnly)
                 {
                     sb.Append("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"fmsec").Append(index).Append("-h\" ");
@@ -1329,7 +1452,7 @@ internal static class AccessibilityServer
             HtmlRenderer.RenderSection(sb, secTitle, items, index, level, showBack, isLoading, headerPlayback,
                 dialogDescription);
             if(isLoading)sb.Append("</div>");
-            if (nativeDialogOnly || covering) sb.Append("</div>");
+            if (nativeDialogOnly || covering) sb.Append(friendlyForm ? "</main>" : "</div>");
             index++;
         }
         ActivateProfileFor(active);
@@ -1359,6 +1482,17 @@ internal static class AccessibilityServer
         return false;
     }
 
+    private static BodyHistory ReadBodyHistory(string token, long readAt = 0, bool message = false,
+        IReadOnlyList<InteractivePanels.PanelView> panels = null)
+    {
+        // ScreenToken has reconciled the virtual entries on this dispatch.
+        // The provenance must refer to the exact index placed in the header.
+        if (ServerText.ScreenToken(panels ?? InteractivePanels.Current()) != token) return default;
+        var index = GameHistory.TryRead()?.Index;
+        var origin = index.HasValue ? ReplacedMessageHistory.CursorOrigin(index.Value) : null;
+        return new BodyHistory(index, origin, readAt, message);
+    }
+
     private static (string body, string header) BuildBody(string query, string requestBody)
     {
         string token = "?";
@@ -1377,7 +1511,8 @@ internal static class AccessibilityServer
             if (companion) SseStreamer.CompanionComposeBegin();
             try
             {
-                (string body, string title, token, string shape, string language) = ComposeBody(noteShape: companion);
+                (string body, string title, token, string shape, string language, var captured) = ComposeBody(noteShape: companion);
+                bool complete = false;
                 if (shape != null)
                 {
                     // Provisional: the page rendered a gap the game may simply not have filled yet —
@@ -1389,16 +1524,18 @@ internal static class AccessibilityServer
                         || body.Contains(HtmlRenderer.TableNotLoadedNote)
                         || body.Contains(HtmlRenderer.ProvisionalComment);
                     SseStreamer.NoteComposedShape(shape, provisional);
+                    complete = !provisional && captured?.Index != null;
                 }
                 ComposeBreaker.NoteSucceeded();
                 // FM27 recreates a history page's BindingRoot on return. Keep
                 // cursor memory attached to its actual native history slot,
                 // only when this body still describes the interactive page.
-                var history = MainThreadDispatcher.Invoke(() =>
-                    ServerText.ScreenToken(InteractivePanels.Current()) == token
-                        ? (GameHistory.TryRead()?.Index, ReplacedMessageHistory.CursorOrigin())
-                        : ((int?)null, (string)null));
-                return (body, RuntimeSurface.BodyHeader(token,title,history.Item1,language,history.Item2));
+                var history = captured ?? MainThreadDispatcher.Invoke(() => ReadBodyHistory(token));
+                string header = RuntimeSurface.BodyHeader(token, title, history.Index, language, history.Origin);
+                if (complete && history.Message) header += "\r\nX-FM-Message-Complete: 1";
+                if (complete && history.ReadAt > 0)
+                    header += "\r\nX-FM-Screen-At: " + history.ReadAt.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return (body, header);
             }
             finally
             {
@@ -1470,7 +1607,7 @@ internal static class AccessibilityServer
         string html;
         try
         {
-            var (body, title, token, _, language) = ComposeBody();
+            var (body, title, token, _, language, _) = ComposeBody();
             html = HtmlRenderer.WrapShell(title, token, body, language);
         }
         catch (Exception ex)

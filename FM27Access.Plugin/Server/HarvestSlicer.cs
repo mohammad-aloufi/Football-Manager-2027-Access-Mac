@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace FM27Access.Plugin.Server;
 
@@ -31,6 +32,36 @@ namespace FM27Access.Plugin.Server;
 /// </summary>
 internal sealed class HarvestSlicer
 {
+    // Record the first observation of each binding row during the same
+    // sliced walk that collects ready rows. A later slice can encounter
+    // a new row, so the shared wait starts at the newest observation.
+    internal sealed class PendingRows
+    {
+        private readonly Dictionary<int, int> _counts = new();
+        private long _lastObserved;
+
+        internal void Observe(int index, int count, long now)
+        {
+            if (count > 0 && _counts.TryAdd(index, count)) _lastObserved = now;
+        }
+
+        internal int this[int index] => _counts[index];
+        internal IEnumerable<int> Indices => _counts.Keys;
+        internal long RemainingWait(long now, int stillMs)
+            => _counts.Count == 0 ? 0 : Math.Max(0, stillMs - (now - _lastObserved));
+
+        // A shared asset can finish before the stalled-row deadline. Only
+        // resume the ready-row sweep early. The deadline stays attached to
+        // the original observation for every other row in this window.
+        internal void WaitForReadyRow(int stillMs, int stepMs, Func<long> clock,
+            Func<bool> ready, Action<int> sleep)
+        {
+            long left;
+            while ((left = RemainingWait(clock(), stillMs)) > 0 && !ready())
+                sleep((int)Math.Min(left, stepMs));
+        }
+    }
+
     /// <summary>What one dispatched slice did.</summary>
     internal readonly struct Slice
     {
@@ -67,11 +98,11 @@ internal sealed class HarvestSlicer
     internal sealed class Ops
     {
         /// <summary>Dispatch one slice, capped at this many rows, and report what it did.</summary>
-        public Func<int, Slice> RunSlice;
+        public required Func<int, Slice> RunSlice;
         /// <summary>Hand the frame back between slices.</summary>
-        public Action Yield;
+        public required Action Yield;
         /// <summary>Monotonic clock in milliseconds, for the overall budget only.</summary>
-        public Func<long> NowMs;
+        public required Func<long> NowMs;
     }
 
     private readonly int _targetSliceMs;

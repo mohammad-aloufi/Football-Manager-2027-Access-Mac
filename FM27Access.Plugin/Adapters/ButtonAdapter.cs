@@ -3,7 +3,7 @@ using UnityEngine.UIElements;
 
 namespace FM27Access.Plugin.Adapters;
 
-internal class ButtonAdapter : PluginAdapterBase
+internal class ButtonAdapter : PluginAdapterBase, FM27Access.Navigation.IButtonTextReader
 {
     // The honest degrade marker for a button with no readable label. Shared with the server's
     // provisional-compose detection (SseStreamer's marker retry), which re-reads a page that
@@ -113,6 +113,8 @@ internal class ButtonAdapter : PluginAdapterBase
         // Its own bound club/competition must win over that adjacent caption.
         if (Element.name == "ClubButton")
         {
+            var standings = PreMatchClubCaption();
+            if (standings != null) return standings;
             var currentCaption = PairedEntityLink.CurrentCaption(Element.TryCast<SI.Bindable.SIButton>());
             if (currentCaption != null) return currentCaption;
             var club = NativeEntityName(out bool boundEntity);
@@ -242,6 +244,24 @@ internal class ButtonAdapter : PluginAdapterBase
             caption = text;
         }
         return caption;
+    }
+
+    // Each short pre-match standings row puts its club name in the same
+    // Team component as the crest. That caption is already bound while the
+    // asynchronous entity-name request is still pending.
+    private string PreMatchClubCaption()
+    {
+        if (!ElementBridge.IsInPanel(Element, "PreMatchLeagueTablePanel")) return null;
+        var team = Element.parent;
+        while (team != null && team.name != "Team") team = team.parent;
+        if (team?.GetIl2CppType().Name != "ComponentElement"
+            || team.parent?.parent?.name != "CompetitionsLeagueTableStagesRow_Short"
+            || team.hierarchy.childCount != 2 || team.hierarchy[1].name != "ClubText"
+            || !ElementBridge.IsVisibleInHierarchy(team.hierarchy[1])
+            || FindNamedDescendant(team.hierarchy[0], "ClubButton")?.Pointer != Element.Pointer)
+            return null;
+        var caption = team.hierarchy[1].TryCast<SI.Bindable.SIText>()?.text;
+        return string.IsNullOrWhiteSpace(caption) ? null : Speech.TextFilters.CleanForDisplay(caption);
     }
 
     private string NativeEntityName() => NativeEntityName(out _);
@@ -416,31 +436,77 @@ internal class ButtonAdapter : PluginAdapterBase
     // the full label must override this too.
     protected virtual bool SplitsLabel => true;
 
-    // Both re-collect live rather than caching a split.
+    // Only the ordinary adapter owns both halves of this split. Subclasses
+    // can supply independent captions, tooltips or menu-specific labels.
+    public bool TryReadButtonText(bool includePrimary, out string primary, out string description)
+    {
+        primary = description = null;
+        if (GetType() != typeof(ButtonAdapter)) return false;
+        if (includePrimary) primary = ScopedNativeLabel();
+        var texts = new System.Collections.Generic.List<string>();
+        CollectTextsTagsLast(texts);
+        description = DescriptionFrom(texts);
+        if (includePrimary && primary == null) primary = PrimaryFrom(texts);
+        return true;
+    }
+
     public override string GetPrimaryLabel()
     {
         if (!SplitsLabel) return GetLabel();
         if (ScopedNativeLabel() is { } scopedLabel) return scopedLabel;
         var texts = new System.Collections.Generic.List<string>();
         CollectTextsTagsLast(texts);
+        return PrimaryFrom(texts);
+    }
+
+    private string PrimaryFrom(System.Collections.Generic.List<string> texts)
+    {
         ApplyContinueContext(texts);
         return texts.Count > 0 ? texts[0] : GetLabel();
     }
 
     private string ScopedNativeLabel() => (Element.name == "CellButton" ? CalendarFixturePresentation.ResultButtonLabel(Element) : null)
         ?? (Element.name is "QuickFlickUp" or "QuickFlickDown" ? CalendarFixturePresentation.TeamSwitcherLabel(Element) : null)
+        ?? CompetitionStructureLabel()
         ?? Server.ShuffleDraftSurface.ButtonLabel(Element)
         ?? Server.AdvancedTeamSelection.NationRandomLabel(Element)
         ?? Server.OnlineLobbySurface.PendingManagersLabel(Element);
+
+    // Two divisions can share a tier and both can be expanded. Name each
+    // action from the league link in this accordion's own summary branch.
+    private string CompetitionStructureLabel()
+    {
+        var branch = Element.parent;
+        if (branch?.parent?.name == "Frame" && branch.GetIl2CppType().Name == "BindingRemapper")
+            branch = branch.parent;
+        if (branch?.name == "Frame") branch = branch.parent;
+        if (branch?.name is not ("folded" or "expanded") || branch.parent is not { name: "Frame" } frame
+            || frame.parent?.name != "about_structure-league-accordion" || frame.hierarchy.childCount != 3
+            || frame.hierarchy[0].name != "Frame" || frame.hierarchy[1].name != "folded"
+            || frame.hierarchy[2].name != "expanded" || !ElementBridge.IsInPanel(Element, "CompetitionStructureCard"))
+            return null;
+        string league = null;
+        foreach (var text in NativeTreeQuery.All<SI.Bindable.SIText>(frame.hierarchy[0]))
+        {
+            if (!ElementBridge.IsVisibleInHierarchy(text) || !SITextLink.HasLink(text.text)) continue;
+            if (league != null) return null;
+            league = Speech.TextFilters.CleanForDisplay(text.text);
+        }
+        var action = FindChildText();
+        return string.IsNullOrWhiteSpace(league) || string.IsNullOrWhiteSpace(action)
+            ? null : action + ", " + league;
+    }
 
     public override string GetDescription()
     {
         if (!SplitsLabel) return "";
         var texts = new System.Collections.Generic.List<string>();
         CollectTextsTagsLast(texts);
-        if (texts.Count <= 1) return "";
-        return string.Join(", ", texts.GetRange(1, texts.Count - 1));
+        return DescriptionFrom(texts);
     }
+
+    private static string DescriptionFrom(System.Collections.Generic.List<string> texts)
+        => texts.Count <= 1 ? "" : string.Join(", ", texts.GetRange(1, texts.Count - 1));
 
     // The game's Speak-To answer template prefixes a dialogue option with a category tag chip
     // ("Target", conversation tone tags) inside a "...-button-tag" frame that comes first in
@@ -564,10 +630,11 @@ internal class ButtonAdapter : PluginAdapterBase
         try
         {
             var textEl = root.TryCast<TextElement>();
-            if (textEl != null && !string.IsNullOrEmpty(textEl.text))
+            var text = textEl?.text;
+            if (!string.IsNullOrEmpty(text))
             {
                 if (name == NewsBodyNodeName && newsBodyIndex < 0) newsBodyIndex = texts.Count;
-                (name == LeadTextNodeName ? leadTexts : texts).Add(textEl.text);
+                (name == LeadTextNodeName ? leadTexts : texts).Add(text);
                 return;
             }
         }
@@ -626,13 +693,13 @@ internal class ButtonAdapter : PluginAdapterBase
         // The warning-cell template (data_display-cell-standard-warning: contract Transfer Rules,
         // Availability, ...) flags a problem with a triangle icon beside its text. The icon is the
         // whole signal — carry it as state so both surfaces read "Transfer Rules, warning".
-        if (HasVisibleWarningIcon())
+        if (HasVisibleIcon("warning-icon-visible"))
             parts.Add("warning");
         // The tile template's padlock (a Player Instructions tile whose instruction the game has
         // locked for the player's role or position, and any other tile the game padlocks). State,
         // not disabled: the game keeps a locked tile clickable, and opening it is how the value,
         // description and the game's own lock explanation are read.
-        if (HasVisibleLockIcon())
+        if (HasVisibleIcon("lock-visible"))
             parts.Add("locked");
         if (!Element.enabledInHierarchy && !VirtualHistoryAvailable())
             parts.Add("disabled");
@@ -667,33 +734,22 @@ internal class ButtonAdapter : PluginAdapterBase
 
     internal bool VirtualHistoryAvailable()
     {
-        if (!ElementBridge.IsInPanel(Element, "OverviewTitleBar")) return false;
         var direction = Element.name switch { "BackButton" => "back", "ForwardButton" => "forward", _ => null };
-        if (direction == null) return false;
-        if (Server.ReplacedMessageHistory.HasVirtualMove(direction)) return true;
-        Server.MessageViewSurface.ObserveHistory();
-        var live = Server.GameHistory.TryRead();
+        if (direction == null || !ElementBridge.IsInPanel(Element, "OverviewTitleBar")) return false;
+        var index = Server.MessageViewSurface.ObserveHistory();
+        if (index.HasValue && Server.ReplacedMessageHistory.HasVirtualMove(direction, index.Value)) return true;
         return direction == "back" ? Server.MessageViewSurface.IsOpen()
-            : live != null && !Server.MessageViewSurface.IsOpen()
+            : index.HasValue && !Server.MessageViewSurface.IsOpen()
                 && FM27PanelCatalog.GetForegroundPanel()?.name == "PortalMessagesTool"
-                && FM27Access.Navigation.MessageViewHistory.Current.SlotAt(live.Value.Index) != null;
+                && FM27Access.Navigation.MessageViewHistory.Current.SlotAt(index.Value) != null;
     }
 
-    private bool HasVisibleWarningIcon()
-    {
-        var slot = FindByName(Element, "warning-icon-visible");
-        if (slot == null || !ElementBridge.IsVisible(slot)) return false;
-        int n = slot.hierarchy.childCount;
-        for (int i = 0; i < n; i++)
-            if (ElementBridge.IsVisible(slot.hierarchy[i])) return true;
-        return false;
-    }
+    private VisualElement StateSlot(string name) => FindNamedDescendant(Element, name);
 
-    // Same slot pattern as the warning icon: the "lock-visible" wrapper is always visible in the
-    // tile template, and the game populates it with the padlock only when the lock applies.
-    private bool HasVisibleLockIcon()
+    // The wrapper can remain visible even when the game has removed the icon.
+    private bool HasVisibleIcon(string name)
     {
-        var slot = FindByName(Element, "lock-visible");
+        var slot = StateSlot(name);
         if (slot == null || !ElementBridge.IsVisible(slot)) return false;
         int n = slot.hierarchy.childCount;
         for (int i = 0; i < n; i++)
@@ -703,7 +759,9 @@ internal class ButtonAdapter : PluginAdapterBase
 
     private string TryGetStepperValue()
     {
-        var stepper = FindDescendant(Element, "SIStepper");
+        var stepper = Element.Q<SI.Bindable.SIStepper>();
+        if (stepper != null && (stepper.Pointer == Element.Pointer || stepper.GetIl2CppType().Name != "SIStepper"))
+            stepper = FindDescendant(Element, "SIStepper")?.TryCast<SI.Bindable.SIStepper>();
         if (stepper == null) return null;
         // Tile templates carry a stepper whether or not the tile uses one (the Club screen's tiles do),
         // and a hidden one has no value the player can see — reporting it would describe something that
@@ -714,8 +772,7 @@ internal class ButtonAdapter : PluginAdapterBase
         if (PrivateFieldCache.StepperSteps == null)
             return Speech.Degrade.Value($"[ButtonAdapter] SIStepper.m_steps contract missing, cannot read \"{Element.name}\"");
 
-        var castStepper = stepper.Cast<SI.Bindable.SIStepper>();
-        var steps = (Il2CppSystem.Collections.Generic.List<VisualElement>)PrivateFieldCache.StepperSteps.GetValue(castStepper);
+        var steps = (Il2CppSystem.Collections.Generic.List<VisualElement>)PrivateFieldCache.StepperSteps.GetValue(stepper);
         // A tile template carries a stepper whether or not the tile has one to show, and an unused one
         // has no step list at all (the Club screen's tiles, on every visit). There is no value here to
         // report or to miss, so say nothing — exactly as for a button with no stepper in it. Reading
@@ -754,7 +811,7 @@ internal class ButtonAdapter : PluginAdapterBase
 
     private bool IsSelectedByActiveToggle()
     {
-        var toggle = FindByName(Element, "active-toggle");
+        var toggle = StateSlot("active-toggle");
         return toggle != null && ElementBridge.IsVisible(toggle);
     }
 

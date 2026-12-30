@@ -6,7 +6,7 @@ namespace FM27Access.Tests;
 public class DisplayTextTests
 {
     // A configurable accessible element. Each field stands in for one live read.
-    private sealed class Fake : IAccessibleElement
+    private class Fake : IAccessibleElement
     {
         public string RoleValue = "button";
         public string LabelValue = "";
@@ -14,12 +14,17 @@ public class DisplayTextTests
         public string AnnouncementValue = "";
         public string PrimaryValue = "";
         public string DescriptionValue = "";
+        public int StateReads;
 
         public string Role => RoleValue;
         public bool CanActivate => true;
         public bool HasContextMenu => false;
         public string GetLabel() => LabelValue;
-        public string GetState() => StateValue;
+        public string GetState()
+        {
+            StateReads++;
+            return StateValue;
+        }
         public string GetAnnouncement() => AnnouncementValue;
         public string GetPrimaryLabel() => PrimaryValue;
         public string GetDescription() => DescriptionValue;
@@ -27,12 +32,71 @@ public class DisplayTextTests
         public bool IsVisible() => true;
     }
 
+    private sealed class PairedButton : Fake, IButtonTextReader
+    {
+        public bool SupportsPair = true;
+        public int Reads;
+        public bool IncludedPrimary;
+
+        public bool TryReadButtonText(bool includePrimary, out string primary, out string description)
+        {
+            Reads++;
+            IncludedPrimary = includePrimary;
+            primary = includePrimary ? PrimaryValue : "";
+            description = DescriptionValue;
+            return SupportsPair;
+        }
+    }
+
+    [Fact]
+    public void PairedButtonReadsBothPartsOnceAndObservesTheNextBinding()
+    {
+        var button = new PairedButton { PrimaryValue = "One", DescriptionValue = "First", StateValue = "selected" };
+        WithHeading(_ => false, () =>
+        {
+            Assert.Equal("One, First, selected", DisplayText.Of(button));
+            Assert.Equal(1, button.Reads);
+            Assert.True(button.IncludedPrimary);
+            button.PrimaryValue = "Two";
+            button.DescriptionValue = LongSubtitle;
+            button.StateValue = "disabled";
+            Assert.Equal("Two", DisplayText.Of(button));
+            Assert.Equal(2, button.Reads);
+            Assert.Equal(2, button.StateReads);
+            Assert.Equal(LongSubtitle, DisplayText.DescriptionOf(button));
+            return true;
+        });
+    }
+
+    [Fact]
+    public void RenameReplacesOnlyThePrimaryPartOfAPairedButton()
+    {
+        var button = new PairedButton { PrimaryValue = "Original", DescriptionValue = "Detail" };
+        Assert.Equal("Profile, Detail", WithProfile(_ => false, _ => "Profile", () => DisplayText.Of(button)));
+        Assert.False(button.IncludedPrimary);
+        Assert.Equal(1, button.Reads);
+    }
+
+    [Fact]
+    public void PairedButtonPreservesAnnouncementFallbackAndSpecializedReaders()
+    {
+        var button = new PairedButton { AnnouncementValue = "Native caption", DescriptionValue = "Detail" };
+        WithHeading(_ => false, () =>
+        {
+            Assert.Equal("Native caption, Detail", DisplayText.Of(button));
+            button.SupportsPair = false;
+            button.PrimaryValue = "Specialized";
+            Assert.Equal("Specialized, Detail", DisplayText.Of(button));
+            return true;
+        });
+    }
+
     // The heading/rename profile policy lives on the global host; swap in a host carrying
     // just these two capabilities for the duration of an action and restore the previous
     // one, so no test leaks profile state into another.
     private static T WithProfile<T>(
         Func<IAccessibleElement, bool> headingFn,
-        Func<IAccessibleElement, string> renameFn,
+        Func<IAccessibleElement, string?> renameFn,
         Func<T> action)
     {
         var prev = NavigationManager.Host;
@@ -49,6 +113,39 @@ public class DisplayTextTests
     // on-demand tooltip rather than being folded into the label.
     private const string LongSubtitle =
         "Increased, So far: 6 weeks (Current Injury), Expected to return in 4 weeks - 2 months today";
+
+    [Fact]
+    public void ButtonReadsStateOncePerLabelAndObservesChangesOnTheNextRead()
+    {
+        var button = new Fake
+        {
+            PrimaryValue = "Action", DescriptionValue = LongSubtitle,
+            StateValue = "disabled, warning, selected, locked"
+        };
+        WithHeading(_ => false, () =>
+        {
+            Assert.Equal("Action, warning, selected", DisplayText.Of(button, out var state));
+            Assert.Equal(button.StateValue, state);
+            Assert.Equal(1, button.StateReads);
+            button.StateValue = "";
+            Assert.Equal("Action, Alt I for more info", DisplayText.Of(button));
+            Assert.Equal(2, button.StateReads);
+            return true;
+        });
+    }
+
+    [Fact]
+    public void PlainTextDoesNotReadButtonState()
+    {
+        var text = new Fake { RoleValue = "text", LabelValue = "Ready", AnnouncementValue = "Ready" };
+        WithHeading(_ => false, () =>
+        {
+            Assert.Equal("Ready", DisplayText.Of(text, out var state));
+            Assert.Null(state);
+            Assert.Equal(0, text.StateReads);
+            return true;
+        });
+    }
 
     [Fact]
     public void Button_LongDescription_AppendsMoreInfoHint()

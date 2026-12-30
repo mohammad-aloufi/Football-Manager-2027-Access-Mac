@@ -1,5 +1,154 @@
 # FM27 Access session progress
 
+## Published 0.10.0 — 2026-12-29
+
+The reviewed release points to 8d54e01b187699d107dcd637a2bbd4781290a0be.
+The eight public downloads match build 52522998032. Official installer
+1.0.5 used the authenticated catalog snapshot and completed a clean install
+and upgrade from 0.9.0. All six original saves and 35 local source-deployment
+files verify. [Distribution record](DISTRIBUTION.md) · [Issue #2 notification](https://github.com/leoguimaoficial/Football-Manager-2027-Access/issues/2#issuecomment-8186098440)
+
+## Arsenal career follow-up — 2026-12-29
+
+Steam 27314995, Portuguese men's Arsenal career, game 37772. The local
+Debug Plugin changed from `de341b20-9abb-4a14-8425-22dc6100a2bd` to
+`96ff79c5-15cc-4426-8ae1-28945b0e4d4f` by live reload. Reused the
+installed permanent assembly revision and SourceLink inputs. The final
+played checkpoint V is September 12, 17:15 after Sunderland. The game
+and Companion closed. All six original saves and 35 installed files
+verified. T, U and V are in the ignored artifacts/qa-career directory.
+The duplicate Q and S test copies are in its recheck subdirectory.
+See TESTING and KNOWN_ISSUES for the evidence and limits. Local commit only.
+
+## Men's career playthrough — 2026-12-29
+
+Steam 27314995, Portuguese Arsenal career, game 25072. The local Debug
+Plugin changed from `23dbcb3a-7400-4c0f-b2c7-8f7eced22cbb` to
+`de341b20-9abb-4a14-8425-22dc6100a2bd` by live reload. The permanent
+assemblies required the original build revision and SourceLink inputs.
+The game and Companion closed after the September 10 cup draw. All six
+original saves and 35 installed files verified. The 20 disposable career
+files moved to the ignored local artifacts/qa-career directory. The final
+checkpoint is S. See TESTING and KNOWN_ISSUES for the four matches,
+verification and limits. Local commit only.
+
+## Player Database — 2026-12-29
+
+Steam 27314995, game 34088, Portuguese Arsenal disposable career. The
+Debug Plugin changed from `31114bbb-8ab7-43f6-9a01-5d94767394f5` to
+`23dbcb3a-7400-4c0f-b2c7-8f7eced22cbb` in the same game. See TESTING
+for the paired measurements, held responses, selection and focus checks.
+The game closed without saving and the Companion closed. All six original
+saves and 35 installed files verified. The disposable copy was removed.
+Local commit only.
+
+## Shared screen and audio reads — 2026-12-29
+
+Steam 27314995, game 33800, Portuguese Arsenal disposable career. The
+Debug Plugin changed from `a39147eb-e192-4976-9280-3f08e64cad0e` to
+`31114bbb-8ab7-43f6-9a01-5d94767394f5` in the same game. One browser
+client exercised the native screens. See TESTING for the timings and
+regressions. The game closed without saving and the Companion closed.
+All six original saves and 35 deployment files verified. The disposable
+copy was removed. Local commit only.
+
+## Squad opening — 2026-12-29
+
+Steam 27314995, game 30368, Portuguese Arsenal disposable career.
+The initial Debug module `dd6218e8-4790-48e3-a615-501e49a763f9` and
+final Plugin reload `a39147eb-e192-4976-9280-3f08e64cad0e` ran in the
+same game with the installed permanent assemblies. See TESTING for the
+paired timings, star readiness, selection and delayed navigation checks.
+Message search and exact return focus passed. The game closed without
+saving, the Companion closed and all six original saves and 35 installed
+files verified. The disposable copy was removed. Local commit only.
+
+## Live value reads — 2026-12-28
+
+Steam 27314995, disposable Arsenal career. Game 32964 ran the initial
+measurements and Plugin reloads. The shared Navigation change required a
+closed-game installation with receipt replacement. Game 3888 ran the
+final local Debug module `dd6218e8-4790-48e3-a615-501e49a763f9`.
+Both sessions closed without saving. The Companion closed, all six original
+saves and 35 installed files matched their hashes and the disposable copy
+was removed. See TESTING for the timing and regression results. Local commit only.
+
+## Repeated native reads — 2026-12-28
+
+Steam game 7760 used a disposable Arsenal copy and the installed permanent
+Debug assemblies. The local developer probes compared the starting module
+`533d3293-3176-451e-9bbb-0c97647ccf3a` with the final hot reload
+`4e06b6c8-6ba4-49eb-9874-ddf0c9baf924`. The tab regression initially
+expected a different career's team IDs and five weeks. It passed with the
+current IDs and six weeks. See TESTING for measurements and coverage.
+The game closed without saving, the Companion closed, the six original
+saves and 35 installed files matched their hashes, and the disposable
+copy was removed. Local commit only.
+
+## Screen updates under delay — 2026-12-28
+
+The permanent Navigation change required a closed-game installation.
+The original Debug module ran in Steam game 27992. After the receipt-aware
+installation, game 30948 used the updated permanent assemblies and the
+final Debug Plugin `533d3293-3176-451e-9bbb-0c97647ccf3a`. The single
+browser client ran the timing and delay cases on a disposable career.
+Both games closed without saving. The Companion closed and all six
+original saves and 35 installed files matched their recorded hashes.
+The disposable copy was removed. Local commit only.
+
+## Streamed table refreshes — 2026-12-28
+
+Steam game 36556 used a disposable Arsenal copy. The owned desktop Companion
+closed before timing to isolate the single browser client. The same game
+session ran the original Debug module and the updated Plugin
+`90443bb9-238d-4812-9670-3a515d5a168d` with the installed permanent assembly
+revision and SourceLink inputs from d72fe95. The game closed without saving.
+All six original saves and 35 deployment files matched their hashes. The
+disposable copy was removed. See the testing record for the paired results.
+
+## Message opening — 2026-12-28
+
+The first launch used the FM26 identifier from the historical guide. Both
+FM26 starts were closed before loading a career. The local FM27 Steam
+manifest identifies app 4530370. Game 13680 ran the disposable copy of
+the Arsenal career. The receipt-guarded reload used the installed permanent
+assembly revision and SourceLink inputs from d72fe95. Final Debug Plugin
+`86d40edd-5353-403c-9bfb-00c13419039d` ran with developer tools enabled.
+
+The game and Companion closed without saving. All six original saves and
+35 deployment files matched their hashes. The disposable copy was removed.
+See the testing record for the opening measurements and the local driver
+adjustments. Local commit only.
+
+## Live match substitutions — 2026-12-28
+
+The local Debug plugin `93f9a783-2563-4a23-a361-2cc3a5fc4eb1` was reloaded
+in Steam game 31228 with the existing 0.8.0 permanent assemblies. A reload
+guard detected a Navigation change during development. The final correction
+uses the reloadable Plugin and the original Navigation assembly. The game
+closed after the disposable Arsenal career. All six original saves and 35
+deployment files verified. The copy was removed. Local evidence is in
+`artifacts/issue2-substitution`. See [testing](TESTING.md#live-match-substitutions--2026-12-28).
+
+## Recruitment Focus table — 2026-12-28
+
+The local Debug plugin `686dd19e-01db-40b4-85aa-5faa6cf2078a` was reloaded
+in Steam game 18832 with the existing 0.8.0 permanent assemblies. The
+Companion and game closed after discarding the Arsenal test career. All six
+original saves and 35 deployment files verified. The test copy was removed.
+Release compiled successfully. See [testing](TESTING.md#recruitment-focus-table--2026-12-28)
+and local evidence in `artifacts/recruitment-focus`.
+
+## Press conference invitation — 2026-12-25
+
+The ribbon now opens the native post-match invitation from Portal and
+Messages. The local Debug plugin `071da6a8-bb97-46cf-9b34-e58afc84a0dc`
+was reloaded in Steam game 25496 with the existing 0.8.0 permanent assemblies.
+The game and Companion closed after discarding the disposable career.
+All six original saves and 35 deployment files verified. The test copy was
+removed. See [testing](TESTING.md#press-conference-invitation--2026-12-25)
+and local evidence in `artifacts/press-ribbon`.
+
 ## Published 0.9.0 — 2026-12-20
 
 The reviewed release points to 9f87ad0716c1f466d02db6c4d356a0c7827bce51.

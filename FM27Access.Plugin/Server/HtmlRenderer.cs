@@ -578,12 +578,25 @@ internal static class HtmlRenderer
           .Append(ServerText.EscapeText(action)).Append("</button></td>");
     }
 
-    // The Recruitment Focus tool's focus list: the master list of the scouts-and-focuses pair, drawn
-    // as the same table shape the Scouting Assignments card's staff list uses. The radios keep a
-    // shared name, so this is still one single-select group — the cells only add the column context
-    // the run-together radio label could not carry ("French National, In Progress, 14").
+    // A streamed table can yield across frames. Retry the walk if a tab switch
+    // hid the group or replaced a radio before its handle could be registered.
+    private static bool RadioGroupIsCurrent(VisualElement group, IEnumerable<IAccessibleElement> radios)
+    {
+        return group != null && group.panel != null && ElementBridge.IsVisibleInHierarchy(group)
+            && !radios.Any(r => r is PluginAdapterBase source
+                && (source.BackingElement.panel == null
+                    || !ElementBridge.IsVisibleInHierarchy(source.BackingElement)));
+    }
+
+    // NVDA can read down a column in browse mode. The radios share one
+    // native HTML group so the ordinary arrow keys still select a focus.
     private static void RenderFocusList(StringBuilder sb, ScreenWalker.FocusListItem item)
     {
+        if (!RadioGroupIsCurrent(item.Group, item.Rows.Select(row => row.Radio)))
+        {
+            sb.Append(ProvisionalComment);
+            return;
+        }
         if (item.Rows.Count == 0)
         {
             sb.Append("<p>").Append(ServerText.Escape(ScreenWalker.FocusListItem.EmptyNote)).Append("</p>");
@@ -593,22 +606,33 @@ internal static class HtmlRenderer
         // Unique among groups on this page; focus restores by each radio's own identity-based id.
         string groupName = "fmrg" + (uint)ServerHandles.IdentityPath(item.Group).GetHashCode();
         sb.Append("<table><thead><tr>");
-        foreach (var h in ScreenWalker.FocusListItem.Headers)
+        foreach (var h in item.Headers)
             sb.Append("<th scope=\"col\">").Append(ServerText.Escape(h)).Append("</th>");
         sb.Append("</tr></thead><tbody>");
         foreach (var row in item.Rows)
         {
-            string id = ServerHandles.Register(new ServerHandles.StopHandle { El = row.Radio }, row.Radio);
-            bool on = ServerText.State(row.Radio) == "selected";
+            bool disabled = ServerText.IsDisabled(row.Radio);
+            string id = disabled
+                ? LiveValues.RegisterReadOnly(row.Radio)
+                : ServerHandles.Register(new ServerHandles.StopHandle { El = row.Radio }, row.Radio);
             sb.Append("<tr><td><input type=\"radio\" name=\"").Append(groupName)
               .Append("\" id=\"").Append(id).Append("\"")
-              .Append(on ? " checked" : "")
-              // The row header names the row, so the control itself only has to say what it does.
-              .Append(" aria-label=\"").Append(ServerText.EscapeText(row.Name)).Append("\"")
-              .Append(" onchange=\"actradio('").Append(id).Append("')\"></td>");
-            sb.Append("<th scope=\"row\">").Append(ServerText.EscapeText(row.Name)).Append("</th>")
-              .Append("<td>").Append(ServerText.EscapeText(row.Status)).Append("</td>")
-              .Append("<td>").Append(ServerText.EscapeText(row.Matched)).Append("</td></tr>");
+              .Append(ServerText.State(row.Radio) == "selected" ? " checked" : "")
+              .Append(" aria-label=\"").Append(ServerText.EscapeText(row.Name)).Append("\"");
+            if (disabled) sb.Append(" disabled");
+            else sb.Append(" onchange=\"actradio('").Append(id).Append("')\"");
+            sb.Append("></td><th scope=\"row\">").Append(ServerText.EscapeText(row.Name)).Append("</th>");
+            if (row.Status != null)
+                sb.Append("<td>").Append(ServerText.EscapeText(row.Status)).Append("</td>");
+            sb.Append("<td>").Append(ServerText.EscapeText(row.Results)).Append("</td>");
+            if (item.HasActions)
+            {
+                sb.Append("<td>");
+                foreach (var action in row.Actions)
+                    RenderNode(sb, action, buttonContext: row.Name);
+                sb.Append("</td>");
+            }
+            sb.Append("</tr>");
         }
         sb.Append("</tbody></table>");
     }
@@ -1380,19 +1404,24 @@ internal static class HtmlRenderer
         {
             string term = r.Term ?? Degrade.Value("contract term name unreadable");
             sb.Append("<tr><th scope=\"row\">").Append(ServerText.Escape(term)).Append("</th><td>");
-            if (r.Value != null) RenderContractTermValue(sb, r.Value, term);
+            bool pair = r.IsAddOn && r.Value != null && r.Extras.Count == 1;
+            // The same seasonal bonus can have several thresholds. Name each
+            // value with its partner so both controls identify their own row.
+            string actionContext = pair ? JoinNonEmpty(term, ServerText.State(r.Value)) : term;
+            string valueContext = pair ? JoinNonEmpty(term, ServerText.State(r.Extras[0])) : term;
+            if (r.Value != null) RenderContractTermValue(sb, r.Value, valueContext);
             // Extras go through the same value path, not the raw one: a row with two value controls
             // (a per-appearance fee's threshold AND its money amount) puts the second in here, and
             // through the raw path that money control lost its preset value list — the blind stepper
             // this whole table exists to replace.
-            foreach (var ex in r.Extras) RenderContractTermValue(sb, ex, term);
+            foreach (var ex in r.Extras) RenderContractTermValue(sb, ex, actionContext);
             sb.Append("</td><td>");
-            if (r.Lock != null) RenderNode(sb, r.Lock, term + " negotiability");
+            if (r.Lock != null) RenderNode(sb, r.Lock, actionContext + " negotiability");
             sb.Append("</td>");
             if (anyDelete)
             {
                 sb.Append("<td>");
-                if (r.Delete != null) RenderNode(sb, r.Delete);
+                if (r.Delete != null) RenderNode(sb, r.Delete, buttonContext: r.IsAddOn ? actionContext : null);
                 sb.Append("</td>");
             }
             sb.Append("</tr>");
@@ -1804,7 +1833,7 @@ internal static class HtmlRenderer
             }
             catch (Exception ex) { Log.Warn($"[AccessibilityServer] Term value composition failed, state kept: {ex.Message}"); }
 
-            if (ServerText.IsDisabled(el))
+            if (ServerText.IsDisabled(el, state))
             {
                 string did = LiveValues.AllocateId(ServerHandles.KeyFor(el));
                 LiveValues.TrackContractValue(did, el, valueNamed);
@@ -1855,10 +1884,13 @@ internal static class HtmlRenderer
     // attribute blocks activation and the screen reader announces it as unavailable. It still gets a
     // read-only id (stable across the enabled<->disabled transition) so its label updates live and
     // focus survives a refresh. An enabled button registers an action handle and an onclick.
-    private static void AppendButton(StringBuilder sb, IAccessibleElement el, string labelOverride, bool? pressed = null)
+    private static void AppendButton(StringBuilder sb, IAccessibleElement el, string labelOverride, bool? pressed = null,
+        string buttonContext = null)
     {
-        bool disabled = ServerText.IsDisabled(el);
-        string text = labelOverride ?? ButtonDisplay(el);
+        string state = null;
+        string text = labelOverride ?? ButtonDisplay(el, out state);
+        state ??= ServerText.State(el);
+        bool disabled = ServerText.IsDisabled(el, state);
         var ribbon = ContinueSurface.RibbonOwner(el);
         string id = disabled && ribbon == null
             ? LiveValues.RegisterReadOnly(el)
@@ -1869,6 +1901,9 @@ internal static class HtmlRenderer
         bool isMessage = !disabled && ServerText.BackingNameOr(el, "") == "NewsItemButton";
         sb.Append("<button type=\"button\" id=\"").Append(id).Append("\"");
         if (pressed.HasValue) sb.Append(" aria-pressed=\"").Append(pressed.Value ? "true" : "false").Append('"');
+        // Live updates replace the button text. Keep its row context in the accessible name.
+        if (buttonContext != null)
+            sb.Append(" aria-label=\"").Append(ServerText.EscapeText(text + ", " + buttonContext)).Append("\"");
         if (el is MessageViewSurface.CloseAdapter && MessageViewSurface.CurrentMessageId is int messageId)
             sb.Append(" data-fm-message-view-id=\"").Append(messageId).Append('"');
         if(el is Adapters.ButtonAdapter answer&&SpeakToRenderer.IsAnswer(answer.BackingElement))
@@ -1876,6 +1911,7 @@ internal static class HtmlRenderer
         if (el is Adapters.ButtonAdapter dutyAction && IsResponsibilityFooter(dutyAction.BackingElement))
             sb.Append(" data-fm-responsibility-footer");
         if (el is Adapters.ButtonAdapter historyButton
+            && historyButton.BackingElement.name is "BackButton" or "ForwardButton"
             && ElementBridge.IsInPanel(historyButton.BackingElement, "OverviewTitleBar"))
         {
             var direction = historyButton.BackingElement.name switch
@@ -1896,14 +1932,14 @@ internal static class HtmlRenderer
         if (!disabled) AppendContextMenuAttr(sb, el.HasContextMenu);
         // A button that expands or collapses something (a popup checkbox group's header) says which
         // it will do next.
-        if (HasStateToken(el, "expanded")) sb.Append(" aria-expanded=\"true\"");
-        else if (HasStateToken(el, "collapsed")) sb.Append(" aria-expanded=\"false\"");
+        if (HasStateToken(state, "expanded")) sb.Append(" aria-expanded=\"true\"");
+        else if (HasStateToken(state, "collapsed")) sb.Append(" aria-expanded=\"false\"");
         // Mark only the Messages surface's native Unread filter. The client uses this structural,
         // untranslated identity to repeat that one filter action after a message is closed.
         if (!disabled && IsUnreadMessagesFilter(el))
         {
             sb.Append(" data-fm-msg-unread-filter");
-            if (HasStateToken(el, "selected")) sb.Append(" data-fm-selected");
+            if (HasStateToken(state, "selected")) sb.Append(" data-fm-selected");
         }
         // The context menu's dismiss stop is every menu view's consistent first stop;
         // app.js (FM.contextmenu.focusFirst) lands screen-reader focus on it when a menu
@@ -1955,18 +1991,21 @@ internal static class HtmlRenderer
     // text, or a padlock the game populates a beat after the body render never diffs and the page
     // shows the tile unlocked until a manual refresh.
     internal static string ButtonDisplay(IAccessibleElement el)
+        => ButtonDisplay(el, out _);
+
+    internal static string ButtonDisplay(IAccessibleElement el, out string state)
     {
-        string label = DisplayText.Of(el);
-        if (HasStateToken(el, "locked")) label += ", locked";
+        string label = DisplayText.Of(el, out state);
+        state ??= ServerText.State(el);
+        if (HasStateToken(state, "locked")) label += ", locked";
         // A popup checkbox group's header carries how many of its rows are chosen, which the
         // collapsed group otherwise hides (the expanded/collapsed half is aria-expanded).
         if (el is FilterPopupSurface.GroupAdapter group && group.ChosenStatus() is { } chosen) label += ", " + chosen;
         return label;
     }
 
-    private static bool HasStateToken(IAccessibleElement el, string token)
+    private static bool HasStateToken(string state, string token)
     {
-        string state = ServerText.State(el);
         if (string.IsNullOrEmpty(state)) return false;
         foreach (var part in state.Split(','))
             if (part.Trim() == token) return true;
@@ -1977,7 +2016,7 @@ internal static class HtmlRenderer
     // adapter would otherwise fall back to an unrelated sibling text). Used by the fixtures Options
     // cells; null everywhere else, leaving the normal label path untouched.
     private static void RenderNode(StringBuilder sb, IAccessibleElement el, string labelOverride = null,
-        string headingTag = null, string headingId = null, string textId = null)
+        string headingTag = null, string headingId = null, string textId = null, string buttonContext = null)
     {
         // A streamed-table load runs across frames after the initial walk.
         // FM27 can hide an answer/skip control in that interval while leaving
@@ -2043,11 +2082,8 @@ internal static class HtmlRenderer
         foreach (var renderer in FeatureRenderers)
             if (renderer.CanRender(el)) { renderer.Render(sb, el); return; }
 
-        string label = ServerText.Label(el);
-        string state = ServerText.State(el);
-        long stateReadAt = NativeValueRevision.Next();
-
-        switch (ServerText.SafeRole(el))
+        string role = ServerText.SafeRole(el);
+        switch (role)
         {
             case "button":
             {
@@ -2060,7 +2096,8 @@ internal static class HtmlRenderer
                 // no way to tell which is which. Print it, and drop the Alt+I pointer with it.
                 string held = HeldBackDescription(el);
                 sb.Append("<p>");
-                AppendButton(sb, el, held == null ? labelOverride : (labelOverride ?? PrimaryLabelOf(el)));
+                AppendButton(sb, el, held == null ? labelOverride : (labelOverride ?? PrimaryLabelOf(el)),
+                    buttonContext: buttonContext);
                 sb.Append("</p>");
                 if (held != null)
                     sb.Append("<p>").Append(ServerText.Escape(held)).Append("</p>");
@@ -2071,16 +2108,18 @@ internal static class HtmlRenderer
             case "toggle":
             case "radio button":
             {
+                string state = ServerText.State(el);
+                long stateReadAt = NativeValueRevision.Next();
                 // A toggle the game has greyed out ("Only sell transfer listed players" while
                 // "Reject all offers" is picked) renders genuinely disabled, matching the disabled
                 // treatment dropdowns already get. Rendered live it offered a click that silently
                 // did nothing, which reads to the player as a setting they successfully changed.
-                bool off = ServerText.IsDisabled(el);
+                bool off = ServerText.IsDisabled(el, state);
                 string id = off
                     ? LiveValues.RegisterReadOnly(el)
                     : ServerHandles.Register(new ServerHandles.StopHandle { El = el }, el);
                 LiveValues.Track(id, el);
-                string inputType = ServerText.SafeRole(el) == "radio button" ? "radio" : "checkbox";
+                string inputType = role == "radio button" ? "radio" : "checkbox";
                 string nameAttr = inputType == "radio" ? " name=\"fm-radio\"" : "";
                 bool on = state == "checked" || state == "on" || state == "selected";
                 sb.Append("<p><label><input type=\"").Append(inputType).Append("\"").Append(nameAttr)
@@ -2142,6 +2181,7 @@ internal static class HtmlRenderer
 
             case "slider":
             {
+                string label = ServerText.Label(el);
                 string id = ServerHandles.Register(new ServerHandles.StopHandle { El = el }, el);
                 LiveValues.Track(id,el);
                 var (val, low, high, step) = ServerText.SliderRange(el);
@@ -2184,14 +2224,14 @@ internal static class HtmlRenderer
                         break;
                     }
                 }
-                bool cbDisabled = ServerText.IsDisabled(el);
+                string cbValue = ServerText.State(el);
+                bool cbDisabled = ServerText.IsDisabled(el, cbValue);
                 string id = cbDisabled
                     ? LiveValues.RegisterReadOnly(el)
                     : ServerHandles.Register(new ServerHandles.StopHandle { El = el }, el);
                 sb.Append("<p>").Append(ServerText.Escape(DisplayText.Of(el))).Append(" combobox ");
                 // The live value follows the name and role, mirroring the speech announcement
                 // ("Place Of Birth, combobox, London"); empty for a value-named combobox.
-                string cbValue = ServerText.State(el);
                 if (!string.IsNullOrEmpty(cbValue))
                     sb.Append(ServerText.EscapeText(cbValue)).Append(" ");
                 if (cbDisabled)
@@ -2208,6 +2248,9 @@ internal static class HtmlRenderer
 
             case "dropdown" when el is Adapters.DropdownAdapter:
             {
+                string label = ServerText.Label(el);
+                string state = ServerText.State(el);
+                long stateReadAt = NativeValueRevision.Next();
                 // A real select: C quick-nav finds it and the screen reader treats it
                 // as a combo box. It holds only the current value until focused, when
                 // the client populates the live options from /dropdown/open.
@@ -2223,7 +2266,7 @@ internal static class HtmlRenderer
                 // handle and emit the native disabled attribute, so the screen reader announces it as
                 // unavailable and the client never tries to open the game popup (which would NRE on a
                 // disabled menu). A read-only id keeps its value live and focus stable across refresh.
-                if (ServerText.IsDisabled(el))
+                if (ServerText.IsDisabled(el, state))
                 {
                     string did = LiveValues.RegisterReadOnly(el);
                     sb.Append("<p><select id=\"").Append(did)
@@ -2250,6 +2293,8 @@ internal static class HtmlRenderer
 
             case "searchable dropdown" when el is Adapters.SearchableDropdownAdapter:
             {
+                string label = ServerText.Label(el);
+                string state = ServerText.State(el);
                 // An ARIA editable combobox: one search box that filters the game's huge list
                 // (debounced as-you-type, round-tripped through /searchdropdown/filter) into the
                 // listbox below it. Focus stays in the box; Down/Up move aria-activedescendant
@@ -2259,7 +2304,7 @@ internal static class HtmlRenderer
                 string name = ServerText.RenameOr(el, null) ?? label;
                 // Disabled searchable dropdown: a plain disabled box, no data-sdd/handlers, so it
                 // announces as unavailable and the client never opens the game search popup.
-                if (ServerText.IsDisabled(el))
+                if (ServerText.IsDisabled(el, state))
                 {
                     string sdid = LiveValues.RegisterReadOnly(el);
                     sb.Append("<p><input id=\"").Append(sdid).Append("\" disabled aria-label=\"")
@@ -2326,12 +2371,14 @@ internal static class HtmlRenderer
                   // ("1, range 1 to 999") and a number input silently discards any value it cannot
                   // parse — the field then read as empty, a lie about a box plainly holding a number.
                   .Append(" <input type=\"text\" inputmode=\"numeric\" value=\"")
-                  .Append(ServerText.EscapeText(state)).Append("\" readonly></label></p>");
+                  .Append(ServerText.EscapeText(ServerText.State(el))).Append("\" readonly></label></p>");
                 break;
             }
 
             case "progress bar":
             {
+                string label = ServerText.Label(el);
+                string state = ServerText.State(el);
                 string id = LiveValues.RegisterReadOnly(el);
                 // ARIA progressbar does not take its accessible name from its
                 // contents. Retain the original markup/value contract and give
@@ -2583,15 +2630,7 @@ internal static class HtmlRenderer
     // line and no forced refresh, which is what kept the old per-radio inputs feeling stuck.
     private static void RenderRadioGroup(StringBuilder sb, ScreenWalker.RadioGroupItem item)
     {
-        // Streamed tables can yield across frames between walk and render. A tab
-        // switch can hide the captured group in that interval: its adapters then
-        // read blank captions, producing obsolete unnamed inputs. As with outgoing
-        // tables, retry the native walk instead of registering the old controls.
-        if (item.Group == null || item.Group.panel == null
-            || !ElementBridge.IsVisibleInHierarchy(item.Group)
-            || item.Radios.Any(r => r is PluginAdapterBase source
-                && (source.BackingElement.panel == null
-                    || !ElementBridge.IsVisibleInHierarchy(source.BackingElement))))
+        if (!RadioGroupIsCurrent(item.Group, item.Radios))
         {
             sb.Append(ProvisionalComment);
             Log.Debug("[HtmlRenderer] Captured radio group left the visible native tree; rewalking.");
@@ -2607,6 +2646,12 @@ internal static class HtmlRenderer
               .Append(ServerText.EscapeText(ShuffleDraftSurface.LoadingFormats)).Append("</p>");
             return;
         }
+        // The set-piece wizard reuses its radios across steps. The staff
+        // recommendation can arrive before the actual choice and description.
+        // Keep native selection and focus, and retry an incomplete group.
+        if (item.Group.name == "Option" && ElementBridge.IsInPanel(item.Group, SetPieceInstructions.PanelName)
+            && item.Radios.Any(SetPieceInstructions.HasPendingOption))
+            sb.Append(ProvisionalComment);
         // The name only needs to be unique among groups on this page, not stable across refreshes
         // (focus restores by each radio's identity-based id); the group's identity path gives that.
         string groupName = "fmrg" + (uint)ServerHandles.IdentityPath(item.Group).GetHashCode();
@@ -2642,6 +2687,9 @@ internal static class HtmlRenderer
             string id = disabled
                 ? LiveValues.RegisterReadOnly(radio)
                 : ServerHandles.Register(new ServerHandles.StopHandle { El = radio }, radio);
+            // The native style can settle after the preview and its taker.
+            if (!disabled && radio is SegmentedTickOptionAdapter)
+                LiveValues.Track(id, radio);
             bool on = ServerText.State(radio) == "selected";
             sb.Append("<p><label><input type=\"radio\" name=\"").Append(groupName)
               .Append("\" id=\"").Append(id).Append("\"")
@@ -2755,7 +2803,7 @@ internal static class HtmlRenderer
     // and candidates screens are grids of tiles whose whole content — the facility ratings, the
     // squad size and average age, the next five fixtures, the staff counts — is the description.
     // Without inlining they read as a column of bare tile names.
-    private static readonly string[] DescriptionInlinePanels =
+    private static readonly HashSet<string> DescriptionInlinePanels = new(StringComparer.Ordinal)
     {
         "Data Hub",
         "SquadYouthSetupReport",
@@ -2770,15 +2818,14 @@ internal static class HtmlRenderer
     {
         if (el is not Adapters.PluginAdapterBase a) return null;
         if (!InDescriptionInlinePanel(a.BackingElement)) return null;
-        if (DisplayText.HasInlinedDescription(el)) return null;
         var desc = DisplayText.DescriptionOf(el);
         return string.IsNullOrEmpty(desc) ? null : desc;
     }
 
     private static bool InDescriptionInlinePanel(UnityEngine.UIElements.VisualElement el)
     {
-        foreach (var panel in DescriptionInlinePanels)
-            if (ElementBridge.IsInPanel(el, panel)) return true;
+        for (var parent = el; parent != null; parent = parent.hierarchy.parent)
+            if (DescriptionInlinePanels.Contains(parent.name)) return true;
         return false;
     }
 
@@ -2831,6 +2878,7 @@ internal static class HtmlRenderer
             return;
         }
 
+        DescribeInjurySummary(t);
         string tablePath = ServerHandles.IdentityPath(t.Table);
         // Above and below: a player who has read to the end of a hundred rows must not have to
         // travel back up to turn the page, and one arriving at the table must not have to travel
@@ -2852,6 +2900,34 @@ internal static class HtmlRenderer
             sb.Append("<p>").Append(ServerText.Escape(Speech.Degrade.Unreadable))
               .Append(" all of this page, showing ").Append(t.Rows.Count).Append(" rows.</p>");
         sb.Append(BuildPager(t, tablePath, "b"));
+    }
+
+    // The injury summary has no visible column titles. Its last two cells
+    // give the same absence figure as a written percentage and a dial.
+    // Keep the native player link and the written percentage when all rows
+    // agree, preserving their original cell indices for action dispatch.
+    private static void DescribeInjurySummary(ScreenWalker.TableItem table)
+    {
+        if (table.Rows.Count == 0 || table.Headers.Count is not (0 or 3)
+            || !ElementBridge.IsInPanel(table.Table, "InjuryPlayerSummary")) return;
+        foreach (var header in table.Headers)
+            if (!IsBlankHeader(header.Text) || header.HeaderButton != null) return;
+        foreach (var row in table.Rows)
+        {
+            if (row.Cells.Count != 3 || row.Cells[0].Elements.Count != 1
+                || !row.Cells[0].Elements[0].CanActivate || row.Cells[1].Elements.Count != 1
+                || row.Cells[2].Elements.Count != 1 || row.Cells[1].Elements[0].CanActivate
+                || row.Cells[2].Elements[0].CanActivate) return;
+            var caption = row.Cells[1].Elements[0].Text;
+            int percent = caption.IndexOf('%');
+            if (percent <= 0 || row.Cells[2].Elements[0].Text != caption.Substring(0, percent) + " of 0 to 100")
+                return;
+        }
+        table.Headers = new List<Contexts.TableHeader>
+        {
+            new() { Text = "Player" }, new() { Text = "Time absent" }, new(),
+        };
+        table.DisplayOrder = new[] { 0, 1 };
     }
 
     private static void RenderTableGrid(StringBuilder sb, ScreenWalker.TableItem t, string tablePath,
@@ -3299,6 +3375,16 @@ internal static class HtmlRenderer
                     // row and column headers, which beats reciting another cell's value.
                     ddLabel = header;
                 }
+                // The squad-number editor has one identical Nº field per
+                // player. Use the same native name cell as row selection.
+                if (!string.IsNullOrEmpty(row.SelectionLabel) && ElementBridge.IsInPanel(table, "SquadNumbersTool"))
+                    ddLabel = JoinNonEmpty(row.SelectionLabel, header);
+                // In the reserve-team invitation the same control opens a
+                // player-specific menu or displays the agreed minutes.
+                if (!string.IsNullOrEmpty(row.SelectionLabel)
+                    && table.name is "SuggestionsTable" or "FirstTeamPlayers"
+                    && ElementBridge.IsInPanel(table, "PortalMessageBindingRoot"))
+                    ddLabel = JoinNonEmpty(row.SelectionLabel, ddLabel);
                 // Greyed out in-game: mirror the standalone dropdown's disabled case — no handle,
                 // no data-dd, the native disabled attribute. The open would be refused anyway, so an
                 // openable select would announce an operability the game does not offer.
@@ -3311,8 +3397,12 @@ internal static class HtmlRenderer
                 else
                 {
                     string id = RegisterCellHandle(table, tablePath, dataIndex, col, e, row.NativeIdentity);
+                    bool matchSwap = swapFirst && ElementBridge.IsInPanel(table, "MatchTactics");
+                    if (matchSwap) ddLabel = "Replace player, " + ddValue;
                     sb.Append("<select id=\"").Append(id)
-                      .Append("\" data-dd=\"1\"").Append(AriaLabelAttr(ddLabel)).Append("><option selected>")
+                      .Append("\" data-dd=\"1\"");
+                    if (matchSwap) sb.Append(" data-fm-player-change=\"1\"");
+                    sb.Append(AriaLabelAttr(ddLabel)).Append("><option selected>")
                       .Append(ServerText.EscapeText(ddValue))
                       .Append("</option></select>");
                 }

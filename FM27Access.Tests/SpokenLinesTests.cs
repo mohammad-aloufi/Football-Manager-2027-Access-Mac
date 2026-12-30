@@ -20,7 +20,7 @@ public sealed class SpokenLinesTests : IDisposable
         private readonly BlockingCollection<string> _sent = new();
         public readonly ManualResetEventSlim Reads = new(true);
         public volatile bool Gone;
-        public Thread Worker;
+        public Thread Worker = null!;   // Connect sets it
 
         public override void Write(byte[] bytes, int offset, int count)
         {

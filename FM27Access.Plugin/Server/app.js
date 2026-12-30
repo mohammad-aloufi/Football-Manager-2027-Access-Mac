@@ -31,6 +31,10 @@ FM.core = {
   refreshing: false,
   bodyRequest: Promise.resolve(),
   screenEventOwner: null,
+  screenEventAt: 0,
+  screenEventToken: null,
+  deliveredScreen: null,
+  confirmedScreen: null,
   screenEventRevision: 0,
   // FM26 0.2.17: an older body must not undo an optimistic checkbox press.
   // Retire the guard only after a body fetched after the activation reply lands.
@@ -74,11 +78,12 @@ FM.core = {
       }
     });
   },
-  // A refresh requested while one is in flight is coalesced into a single follow-up
-  // refresh, never dropped. pendingHard keeps a coalesced hard refresh hard: the flows that
+  // A refresh requested while one is in flight is coalesced into a single follow-up.
+  // pendingHard keeps a coalesced hard refresh hard: the flows that
   // need a full replace (pitch move, date pick) need it precisely because a morph leaves the
   // focused element's text stale, so the follow-up must not downgrade to a morph.
   pending: false,
+  pendingScreen: null,
   pendingHard: false,
   // pendingNeutral keeps a coalesced refresh neutral ONLY if every coalesced request was: a
   // user-initiated request folded into a background one must still restore position.
@@ -94,6 +99,13 @@ FM.core = {
   // Resolved names change page content, not its native owner or bindings.
   // Keep the complete token for requests; normalize only lifecycle comparisons.
   screenIdentity: function (token) { return (token || '').replace(/\x1Fnames:\d+$/, ''); },
+  coversScreen: function (delivered, queued) {
+    if (delivered === queued) return true;
+    if (!queued || FM.core.screenIdentity(delivered) !== FM.core.screenIdentity(queued)) return false;
+    var latest = /\x1Fnames:(\d+)$/.exec(delivered);
+    var earlier = /\x1Fnames:(\d+)$/.exec(queued);
+    return !!latest && Number(latest[1]) > (earlier ? Number(earlier[1]) : 0);
+  },
   historyIndex: null,
   historyReady: false,
   historyWaiters: [],
@@ -524,14 +536,81 @@ FM.core = {
   // Re-read the screen, unless a dropdown is open on it: wiping an open list out from under the
   // player mid-browse loses their place in it, so the re-read is parked until that resolves. How
   // every server-pushed screen change lands.
-  refreshOrDefer: function (neutral) {
-    if (FM.core.dd) { FM.core.ddpend = true; } else { FM.core.refresh(false, neutral); }
+  refreshOrDefer: function (neutral, screenToken) {
+    if (FM.core.dd) { FM.core.ddpend = true; } else { FM.core.refresh(false, neutral, screenToken); }
+  },
+  acknowledgeHistoryScreen: function (body, hard, neutral) {
+    // Require the full token, including the name revision. A missing index,
+    // a provisional destination or another kind of update still needs a read.
+    if (!FM.core.pending || !body.t || FM.core.pendingScreen !== body.t
+        || FM.core.pendingHard || hard || neutral
+        || !FM.core.historyArrived(FM.core.historyMove, body.history, body.t)) return;
+    FM.core.pending = false;
+    FM.core.pendingScreen = null;
+  },
+
+  // A complete native read can cover an earlier screen notification. Use
+  // the observation order on Unity, since HTTP and SSE can arrive either way.
+  acknowledgeScreen: function (body, changedOwner, hard, neutral) {
+    var core = FM.core;
+    core.deliveredScreen = null;
+    core.confirmedScreen = null;
+    if (!body.t || !Number.isSafeInteger(body.readAt) || body.readAt <= 0
+        || !core.historyReady || core.historyMove || hasMsgView(body.t) || hasMenu(body.t)) return;
+    core.confirmedScreen = { token: body.t, readAt: body.readAt };
+    if (hard || neutral || core.pendingHard || core.pendingNeutral) return;
+    if (core.pending) {
+      if (!core.coversScreen(body.t, core.pendingScreen) || !core.screenEventAt || core.screenEventAt >= body.readAt) return;
+      // The final report walk included a name answer that the stream
+      // has yet to report. Allow only its exact notification, once.
+      if (core.pendingScreen !== body.t)
+        core.deliveredScreen = { token: body.t, readAt: body.readAt };
+      core.pending = false;
+      core.pendingScreen = null;
+    } else if (changedOwner && core.screenEventOwner !== core.screenIdentity(body.t)) {
+      core.deliveredScreen = { token: body.t, readAt: body.readAt };
+    }
+  },
+
+  consumeScreenEvent: function (token, at) {
+    var core = FM.core;
+    var delivered = core.deliveredScreen;
+    core.deliveredScreen = null;
+    core.screenEventAt = Number.isSafeInteger(at) && at > 0 ? at : 0;
+    core.screenEventToken = token;
+    return !!delivered && token === delivered.token && token === FMTOKEN
+      && core.screenEventAt > 0 && core.screenEventAt < delivered.readAt
+      && !core.pending && !core.refreshing && !core.dd && !(FM.dropdown && FM.dropdown.pending);
+  },
+
+  // A fixed destination can finish rendering before its POST reply arrives.
+  // Require an observed transition and the committed, complete destination.
+  navigationDelivered: function (origin, eventRevision) {
+    var core = FM.core;
+    var screen = core.confirmedScreen;
+    return !!screen && screen.token === FMTOKEN && core.historyReady
+      && core.screenEventRevision > eventRevision && core.screenEventAt > 0
+      && core.screenEventAt < screen.readAt && core.screenEventOwner === core.screenIdentity(FMTOKEN)
+      && core.screenEventOwner !== origin && !core.refreshing && !core.pending
+      && !core.dd && !(FM.dropdown && FM.dropdown.pending);
+  },
+
+  refreshNavigation: function (origin, eventRevision) {
+    var core = FM.core;
+    if (core.navigationDelivered(origin, eventRevision)) return;
+    // A name revision can start the final read before the shortcut replies.
+    // Queue the actual screen notification so only that exact, complete
+    // response can satisfy the command. Other queued work stays independent.
+    var destination = core.refreshing && core.screenEventRevision > eventRevision
+      && core.screenEventOwner !== origin && core.screenEventAt > 0;
+    core.refresh(false, false, destination ? core.screenEventToken : null);
   },
 
   drainPendingRefresh: function () {
     if (!FM.core.pending) { return false; }
     var hard = FM.core.pendingHard, neutral = FM.core.pendingNeutral;
     FM.core.pending = false;
+    FM.core.pendingScreen = null;
     FM.core.pendingHard = false;
     FM.core.refresh(hard, neutral);
     return true;
@@ -553,7 +632,7 @@ FM.core = {
   // genuinely focused element still keeps focus (the morph preserves it). Remembered positions
   // are for arriving on another screen. A same-screen action may come from browse mode with
   // no DOM focus; restoring the previous control there would interrupt the reader.
-  refresh: function (hard, neutral) {
+  refresh: function (hard, neutral, screenToken) {
     // A same-screen refresh must not dismantle a live native dropdown. SSE already
     // defers its refresh requests; direct/action callers need the same contract.
     // Screen changes abandon the old interaction before reaching this method.
@@ -563,7 +642,15 @@ FM.core = {
     // The assistant rebinds its two priority tables over several game frames.
     // Keep action-triggered settle updates fresh while that rebind completes.
     if (FM.takers && FM.takers.settleUntil > Date.now() && document.querySelector('table[data-takers]')) { hard = true; }
-    if (FM.core.refreshing || (FM.msgview && FM.msgview.opening > 0)) {
+    // A history press can expose an intermediate panel while the game is
+    // restoring its tab or message. Coalesce its events and command reply
+    // before starting the expensive body read for the final destination.
+    if (FM.core.refreshing || (FM.msgview && FM.msgview.opening > 0)
+        || (FM.core.historyMove && FM.core.historyMove.inFlight)) {
+      // Only a queue consisting solely of screen notifications can be
+      // satisfied by a matching destination body already on the wire.
+      FM.core.pendingScreen = screenToken && (!FM.core.pending || FM.core.pendingScreen)
+        ? screenToken : null;
       FM.core.pendingNeutral = FM.core.pending ? (FM.core.pendingNeutral && !!neutral) : !!neutral;
       FM.core.pending = true; FM.core.pendingHard = FM.core.pendingHard || !!hard; return;
     }
@@ -588,7 +675,12 @@ FM.core = {
       var history = r.headers.get('X-FM-History-Index');
       var origin = r.headers.get('X-FM-History-Origin');
       if (origin !== null) { origin = JSON.parse(decodeURIComponent(origin.replace(/\+/g, ' '))); }
-      return r.text().then(function (h) { return { h: h, t: t, title: title, language: language, origin: origin, history: history === null ? null : parseInt(history, 10) }; });
+      var completeMessage = r.headers.get('X-FM-Message-Complete') === '1';
+      var readAt = Number(r.headers.get('X-FM-Screen-At'));
+      return r.text().then(function (h) {
+        return { h: h, t: t, title: title, language: language, origin: origin, readAt: readAt,
+          completeMessage: completeMessage, history: history === null ? null : parseInt(history, 10) };
+      });
     }).then(function (b) {
       clearTimeout(abortTimer);
       // A native arrival can overtake a response already on the wire. Leave
@@ -630,6 +722,7 @@ FM.core = {
       // control. The surviving Back button belongs to that transition, not a
       // new cursor choice: do not overwrite the destination while it is pending.
       var pendingMove = FM.core.historyMove;
+      FM.core.acknowledgeHistoryScreen(b, hard, neutral);
       var arriving = FM.core.historyArrived(pendingMove, FM.core.historyIndex, FMTOKEN)
         || !!(pendingMove && pendingMove.inFlight && pendingMove.fromKey
           && FM.core.historyKey(FM.core.historyIndex, FMTOKEN) !== pendingMove.fromKey);
@@ -759,6 +852,8 @@ FM.core = {
         FM.core.speechNotice(false);
       }
       if (b.t) { FMTOKEN = b.t; }
+      FM.core.acknowledgeScreen(b, changedOwner, hard, neutral);
+      var openingMessage = FM.msgview && FM.msgview.acknowledgeOpen(b, hard, neutral);
       FM.core.retireToggles(seq);
       FM.core.retireButtonActions(seq);
       if (FM.core.provisionalFocus && FM.core.provisionalFocus.owner !== FM.core.screenIdentity(FMTOKEN)) { FM.core.provisionalFocus = null; }
@@ -785,7 +880,9 @@ FM.core = {
       if (!menuHandoff && !restoredPitch && (historyReturn && historyTarget || f || FM.core.blur || changedOwner && !neutral)) {
         var original = FM.core.provisionalFocus;
         var ready = original && Date.now() <= original.until && FM.core.canFocus(document.getElementById(original.origin));
-        var target = historyReturn ? historyTarget : ready ? original.origin
+        // The message hook owns the first focus. A previous message shares
+        // the same screen identity and can have the same body control id.
+        var target = historyReturn ? historyTarget : openingMessage ? null : ready ? original.origin
           : (f && document.getElementById(f)) ? f : FM.core.pos[FM.core.screenIdentity(FMTOKEN)];
         if (target) {
           var el = document.getElementById(target);
@@ -874,13 +971,18 @@ FM.core = {
     }
     // A command or a new popup can close the native list. Let an explicit
     // Enter finish first even when the later request would reach Unity first.
-    var selection = FM.dropdown && FM.dropdown.committing;
-    if (selection && /^\/(?:activate|dropdown\/open|searchdropdown\/open|player\/panel|date\/cal)(\?|$)/.test(u)) {
+    var selection = (FM.dropdown && FM.dropdown.committing) || (FM.search && FM.search.committing)
+      || (FM.date && FM.date.committing);
+    var playback = selection && selection.playerChange && /^\/matchchord\?digit=p(?:&|$)/.test(u);
+    var activation = /^\/activate(\?|$)/.test(u);
+    if (selection && (playback || activation || /^\/(?:dropdown\/open|searchdropdown\/open|player\/panel|date\/cal)(\?|$)/.test(u))) {
+      if (selection.playerChange && (playback || activation)) selection.followUp = true;
       var selectionScreen = FM.core.screenIdentity(FMTOKEN);
       return selection.promise.then(function () {
         if (selectionScreen !== FM.core.screenIdentity(FMTOKEN)) { return 'The current screen changed. Try again.'; }
-        if (!selection.accepted && /^\/activate(\?|$)/.test(u)) {
-          return 'The dropdown selection could not be confirmed. Check the current game state before trying again.';
+        if (!selection.accepted && (playback || activation)) {
+          return selection.date ? 'The date change could not be confirmed. Check the current game state before trying again.'
+            : 'The dropdown selection could not be confirmed. Check the current game state before trying again.';
         }
         return FM.core.requestText(u, options, timeout);
       });
@@ -905,7 +1007,7 @@ FM.core = {
   command: function (u, result, failed, options) {
     // A local calendar must not keep deferring the result of another command.
     // Its native popup was already closed after reading the controller.
-    if (FM.date && FM.date.openId && !/^\/date\/(cal|set)(\?|$)/.test(u)) { FM.date.teardown(); }
+    if (FM.date && FM.date.openId && !FM.date.picking && !/^\/date\/(cal|set)(\?|$)/.test(u)) { FM.date.teardown(); }
     var owner = FM.core.screenIdentity(FMTOKEN);
     var target = /[?&]id=([^&]*)/.exec(u), targetId = target ? decodeURIComponent(target[1]) : null;
     if (/^\/activate(\?|$)/.test(u)) {
@@ -956,12 +1058,17 @@ FM.core = {
       var sent = send();
       if (!sent || typeof sent.then !== 'function') { move.inFlight = false; return sent; }
       return sent.finally(function () {
-        if (FM.core.historyMove !== move) { return; }
+        move.inFlight = false;
+        // New input may cancel the focus handoff. Still release a screen
+        // update already requested by the game, without restoring old focus.
+        if (FM.core.historyMove !== move) {
+          if (!FM.core.refreshing) FM.core.drainPendingRefresh();
+          return;
+        }
         // A native same-index return exposes an intermediate Inbox before the
         // verified message opens. Consume focus only AFTER that own command's
         // observed completion, then read one final authoritative body.
-        move.inFlight = false;
-        FM.core.refresh();
+        if (!FM.core.drainPendingRefresh()) FM.core.refresh();
       });
     }).catch(function (error) {
       if (FM.core.historyMove !== move) { return; }
@@ -1285,6 +1392,12 @@ FM.dropdown = {
       else if (c === 'Home') { i = 0; }
       else if (c === 'End') { i = last; }
     }
+    // A replacement list begins with the disabled allowance. Keep it
+    // readable in the list, but never land keyboard replay on it.
+    if (live.hasAttribute('data-fm-player-change') && live.options[i] && live.options[i].disabled) {
+      var first = Array.from(live.options).findIndex(function (op) { return !op.disabled; });
+      if (first >= 0) i = first;
+    }
     live.selectedIndex = i;
     var o = live.options[i];
     if (o) { FM.core.say(o.text); }
@@ -1305,6 +1418,7 @@ FM.dropdown = {
     if (s.hasAttribute('data-fm-command-context')) { fresh.setAttribute('data-fm-command-context', s.getAttribute('data-fm-command-context')); }
     if (s.hasAttribute('data-fm-value-at')) { fresh.setAttribute('data-fm-value-at', s.getAttribute('data-fm-value-at')); }
     if (s.hasAttribute('data-card-options')) { fresh.setAttribute('data-card-options', '1'); }
+    if (s.hasAttribute('data-fm-player-change')) { fresh.setAttribute('data-fm-player-change', '1'); }
     var al = s.getAttribute('aria-label');
     if (al !== null) { fresh.setAttribute('aria-label', al); }
     var op = document.createElement('option');
@@ -1334,6 +1448,7 @@ FM.dropdown = {
     if (s.hasAttribute('data-fm-command-context')) { fresh.setAttribute('data-fm-command-context', s.getAttribute('data-fm-command-context')); }
     if (s.hasAttribute('data-dd')) { fresh.setAttribute('data-dd', '1'); }
     if (s.hasAttribute('data-card-options')) { fresh.setAttribute('data-card-options', '1'); }
+    if (s.hasAttribute('data-fm-player-change')) { fresh.setAttribute('data-fm-player-change', '1'); }
     if (s.hasAttribute('disabled')) { fresh.setAttribute('disabled', ''); }
     var al = s.getAttribute('aria-label');
     if (al !== null) { fresh.setAttribute('aria-label', al); }
@@ -1407,7 +1522,7 @@ FM.dropdown = {
   resolve: function (s) {
     if (FM.dropdown.committing) { return; }
     var o = s.options[s.selectedIndex];
-    if (!o) { return; }
+    if (!o || o.disabled) { return; }
     var owner = FM.dropdown.own();
     if (o.getAttribute('data-more')) {
       FM.core.requestText('/dropdown/more?id=' + FM.dropdown.own()).then(function (h) {
@@ -1435,6 +1550,7 @@ FM.dropdown = {
         c.setAttribute('data-dd', '1');
         c.setAttribute('data-loaded', '1');
         c.setAttribute('data-chain', '1');
+        if (s.hasAttribute('data-fm-player-change')) { c.setAttribute('data-fm-player-change', '1'); }
         c.setAttribute('data-path', cp);
         c.setAttribute('aria-label', o.textContent);
         c.innerHTML = h;
@@ -1452,7 +1568,8 @@ FM.dropdown = {
     // chained select has no stable id; retain the verified owning root before
     // teardown/transport, using the same native history handoff as buttons.
     FM.core.rememberNativeAction(FM.core.dd, true);
-    var selection = { accepted: false, promise: null };
+    var selection = { accepted: false, promise: null,
+      playerChange: s.hasAttribute('data-fm-player-change'), followUp: false };
     FM.dropdown.committing = selection;
     selection.promise = FM.core.requestText('/dropdown/select?path=' + path + '&index=' + i + '&id=' + owner).then(function (t) {
       selection.accepted = / (selected|checked|unchecked)$/.test(t);
@@ -1466,7 +1583,7 @@ FM.dropdown = {
       FM.core.say(t);
       // A player sub-select commit ends the root session, so re-open the panel in place with
       // fresh values rather than refreshing (and collapsing) the whole screen.
-      if (FM.core.player) {
+      if (FM.core.player && !selection.playerChange) {
         var card = FM.core.player;
         FM.core.dd = null; FM.core.ddpend = false;
         FM.player.panelRefresh(card);
@@ -1492,7 +1609,16 @@ FM.dropdown = {
       // Both stay MORPHS: rebuilding #fmroot would drop a screen reader into forms mode on the last
       // combobox instead of leaving its browse position alone.
       var tableCommit = !!(rb && rb.closest && rb.closest('tr'));
-      var inMatchTable = tableCommit && !!document.getElementById('fmscore');
+      var inMatchTable = tableCommit && (selection.playerChange || !!document.getElementById('fmscore'));
+      // A substitution rebinds the card to a different person. Re-read the
+      // squad and the pending notification together, without reopening the
+      // former player's popup or holding back the match's live updates.
+      if (FM.core.player && selection.playerChange) {
+        FM.dropdown.teardown();
+        if (ownsFocus && rb) { rb.focus(); }
+        if (!selection.followUp) FM.core.refresh();
+        return;
+      }
       if (rb && (rb !== s || tableCommit)) {
         // Two commits that must NOT be holding focus when the morph runs, for the same reason.
         //
@@ -1516,7 +1642,9 @@ FM.dropdown = {
         // browse-mode blur only if the player is still at this field.
         FM.core.blur = true;
       }
-      FM.core.refresh();
+      // The queued Confirm or Play owns the next refresh. Reading the old
+      // table here could recycle its handles before that command runs.
+      if (!selection.followUp) FM.core.refresh();
       if (tableCommit && !inMatchTable) {
         // Team-selection bindings finish rebinding well after the dropdown event returns (the
         // goalkeeper row has been observed taking nearly two seconds). The immediate morph may
@@ -1671,6 +1799,8 @@ FM.search = {
   tail: Promise.resolve(),
   intent: 0,
   session: null,
+  committing: null,
+  filtering: null,
   enqueue: function (work) {
     var next = FM.search.tail.then(work);
     FM.search.tail = next.catch(function (err) { FM.core.clog('Search interaction failed: ' + err.message); });
@@ -1693,10 +1823,16 @@ FM.search = {
     if (FM.search.session && FM.search.session.input === job.input) { FM.search.session = null; }
     await FM.core.command('/searchdropdown/close?id=' + encodeURIComponent(job.input.id), function () {});
     if (!FM.search.current(job)) { return; }
+    clearTimeout(FM.search.timer); FM.search.timer = null;
     FM.search.clearList(job.input); FM.core.dd = null; FM.core.ddpend = false;
     FM.core.refresh(true);
   },
   abandon: function () {
+    FM.search.filtering = null;
+    if (FM.search.committing) {
+      FM.search.committing.input.readOnly = false;
+      FM.search.committing = null;
+    }
     clearTimeout(FM.search.timer); FM.search.timer = null;
     FM.search.intent++; FM.search.session = null;
   },
@@ -1704,50 +1840,80 @@ FM.search = {
   // Debounced input handler (oninput). Each settled keystroke runs a filter; the first opens the
   // session. Capturing the value at schedule time keeps the request honest if more keys arrive.
   onInput: function (input) {
+    if (FM.search.committing) { return; }
     if (FM.search.timer) { clearTimeout(FM.search.timer); }
     FM.search.intent++;
+    input.removeAttribute('data-search-query');
     FM.search.clearList(input); // old native indices must not survive a new query
     var q = input.value;
+    // Prepare only the popup while the user types. The first keystroke may
+    // be superseded, so leave all query writes to the debounce or Enter.
+    if (q && !FM.core.dd && !FM.dropdown.pending && !FM.search.session) {
+      FM.search.run(input, q, false, true);
+    }
     FM.search.timer = setTimeout(function () { FM.search.run(input, q, false); }, 300);
   },
 
   // Open the session if needed, then filter. focusFirst highlights the first result once loaded
   // (used by the Down arrow opening an empty box, so the list appears already navigable).
-  run: function (input, q, focusFirst) {
+  run: function (input, q, focusFirst, prepareOnly) {
+    if (FM.search.committing) { return; }
     clearTimeout(FM.search.timer); FM.search.timer = null;
+    var pending = FM.search.filtering;
+    if (pending && pending.query === q && pending.input === input && FM.search.current(pending)) {
+      if (focusFirst) pending.focusFirst = true;
+      if (!prepareOnly) pending.prepareOnly = false;
+      return pending.promise;
+    }
     var job = FM.search.job(input);
+    job.query = q;
+    job.focusFirst = focusFirst;
+    job.prepareOnly = !!prepareOnly;
+    FM.search.filtering = job;
     FM.core.dd = input.id;
-    return FM.search.enqueue(async function () {
+    job.promise = FM.search.enqueue(async function () {
       if (!FM.search.current(job)) { return; }
       try {
         var session = FM.search.session;
         if (!session || session.input !== input || session.owner !== job.owner) {
           var t = await FM.search.request('/searchdropdown/open?id=' + encodeURIComponent(input.id) + '&screen=' + encodeURIComponent(job.token));
           if (t) { if (FM.search.current(job)) { FM.core.say(t); } await FM.search.recover(job); return; }
+          if (job.owner !== FM.core.screenIdentity(FMTOKEN) || !input.isConnected) { return; }
           FM.search.session = { input: input, owner: job.owner };
           if (FM.search.current(job)) { FM.dropdown.teardown(); FM.core.dd = input.id; }
         }
-        if (!FM.search.current(job)) { return; }
-        await FM.search.filter(input, q, focusFirst, job);
+        if (!FM.search.current(job) || job.prepareOnly) { return; }
+        await FM.search.filter(input, q, job);
       } catch (err) { await FM.search.recover(job); }
+    }).finally(function () {
+      if (FM.search.filtering === job) FM.search.filtering = null;
     });
+    return job.promise;
   },
 
-  filter: async function (input, q, focusFirst, job) {
+  filter: async function (input, q, job) {
       var h = await FM.search.request('/searchdropdown/filter?q=' + encodeURIComponent(q) + '&id=' + encodeURIComponent(input.id));
       if (!FM.search.current(job) || input.value !== q) { return; }
       var lb = FM.search.listbox(input);
       if (!lb) { return; }
       input.setAttribute('data-search-query', q);
-      if (h.charAt(0) !== '<') { FM.search.clearList(input); FM.core.say(h); return; }
+      if (h.charAt(0) !== '<') {
+        FM.search.clearList(input);
+        FM.core.say(h);
+        if (!/^No results for |^Type to search\.$/.test(h)) {
+          input.removeAttribute('data-search-query');
+          await FM.search.recover(job);
+        }
+        return;
+      }
       lb.innerHTML = h;
       var opts = lb.querySelectorAll('[role="option"]');
       for (var i = 0; i < opts.length; i++) { opts[i].id = input.id + '-lb-o' + i; }
       lb.hidden = false;
       input.setAttribute('aria-expanded', 'true');
       // A new result set invalidates any prior highlight; start fresh.
-      FM.search.setActive(input, focusFirst && opts.length ? 0 : -1);
-      if (!focusFirst) { FM.core.say(opts.length + ' results'); }
+      FM.search.setActive(input, job.focusFirst && opts.length ? 0 : -1);
+      if (!job.focusFirst) { FM.core.say(opts.length + ' results'); }
   },
 
   // Move the highlight to option i (-1 = none) by repointing aria-activedescendant, the only thing
@@ -1785,35 +1951,39 @@ FM.search = {
   },
 
   commit: function (input) {
+    if (FM.search.committing) { return; }
     clearTimeout(FM.search.timer); FM.search.timer = null;
     if (input.getAttribute('data-search-query') !== input.value) { FM.search.run(input, input.value, true); return; }
     var i = FM.search.activeIndex(input);
     if (i < 0) { return; } // nothing highlighted
     var job = FM.search.job(input), query = input.value;
-    return FM.search.enqueue(async function () {
+    var selection = { input: input, accepted: false };
+    FM.search.committing = selection;
+    input.readOnly = true;
+    selection.promise = FM.search.enqueue(async function () {
       if (!FM.search.current(job) || input.value !== query) { return; }
       try {
-      var t = await FM.search.request('/searchdropdown/select?index=' + i + '&id=' + encodeURIComponent(input.id));
-      FM.search.session = null;
-      if (!FM.search.current(job)) { return; }
-      FM.core.say(t); // confirm the choice through Prism ("<option> selected")
-      FM.core.dd = null; FM.core.ddpend = false;
-      // Show the committed choice in the box NOW. The refresh below morphs with
-      // ignoreActiveValue while this box holds focus, so the server-rendered value can never
-      // reach a focused input - the box stayed visibly empty until a manual F5. The label is
-      // taken from the server's own "<label> selected" confirmation, never guessed; any other
-      // reply is an error and the box is left untouched.
-      if (t && t.length > 9 && t.lastIndexOf(' selected') === t.length - 9) {
-        input.value = t.slice(0, -9);
-        input.setAttribute('value', input.value);
+        var t = await FM.search.request('/searchdropdown/select?index=' + i + '&id=' + encodeURIComponent(input.id));
+        if (!FM.search.current(job)) { return; }
+        FM.search.session = null;
+        FM.core.say(t);
+        FM.core.dd = null; FM.core.ddpend = false;
+        // A focused input keeps its value during a normal morph.
+        selection.accepted = !!t && t.length > 9 && t.endsWith(' selected');
         FM.search.clearList(input);
-      }
-      // Focus the box (stable id) so the refresh restores position there, then blur after restore
-      // so the user isn't left inside the widget.
-      input.focus(); FM.core.blur = true;
-      FM.core.refresh();
+        if (selection.accepted) {
+          input.value = t.slice(0, -9);
+          input.setAttribute('value', input.value);
+        }
+        if (document.activeElement === input) { FM.core.blur = true; }
+        FM.core.refresh(!selection.accepted);
       } catch (err) { await FM.search.recover(job); }
+    }).finally(function () {
+      if (FM.search.committing !== selection) { return; }
+      input.readOnly = false;
+      FM.search.committing = null;
     });
+    return selection.promise;
   },
 
   clearList: function (input) {
@@ -1824,6 +1994,7 @@ FM.search = {
   },
 
   cancel: function (input) {
+    if (FM.search.committing) { return; }
     if (input) { FM.search.clearList(input); }
     var owner = input || (FM.core.dd && document.getElementById(FM.core.dd));
     if (!owner || !FM.search.is(owner)) { return; } // not a search session
@@ -1847,6 +2018,10 @@ FM.search = {
   key: function (e) {
     if (!FM.search.is(e.target)) { return false; }
     if (e.altKey || e.ctrlKey || e.metaKey) { return false; } // leave nav chords to FM.nav
+    if (FM.search.committing && /^(ArrowDown|ArrowUp|Enter|Escape)$/.test(e.code)) {
+      e.preventDefault();
+      return true;
+    }
     if (e.code === 'ArrowDown') { e.preventDefault(); FM.search.move(e.target, 1); return true; }
     if (e.code === 'ArrowUp') { e.preventDefault(); FM.search.move(e.target, -1); return true; }
     if (e.code === 'Enter') { e.preventDefault(); FM.search.commit(e.target); return true; }
@@ -1867,6 +2042,7 @@ FM.search = {
 // fresh values); committing an actionable leaf navigates, so the screen refreshes instead.
 FM.player = {
   toggle: function (id) {
+    if (FM.dropdown.committing || FM.dropdown.pending) { return; }
     if (FM.core.player === id) { FM.player.collapse(id); return; }
     if (!FM.core.dd) { FM.player.open(id); return; }
     // Some other session is open (another card, or a stray dropdown): close it, then open this.
@@ -1878,16 +2054,30 @@ FM.player = {
   },
 
   open: function (id) {
+    var button = document.getElementById(id);
+    if (!button) { return; }
+    var opening = FM.dropdown.begin(button);
     FM.core.requestText('/player/panel?id=' + encodeURIComponent(id)).then(function (h) {
-      if (h.charAt(0) !== '<') { FM.core.say(h); return; }
+      if (!FM.dropdown.adopt(opening)) { return; }
       var panel = document.getElementById(id + '-panel');
-      if (!panel) { return; }
+      if (h.charAt(0) !== '<' || !panel || !button.isConnected) {
+        if (h.charAt(0) !== '<') { FM.core.say(h); }
+        else { FM.core.command('/dropdown/close?id=' + encodeURIComponent(id), function () {}); }
+        if (FM.core.ddpend) { FM.core.refresh(); }
+        return;
+      }
       panel.innerHTML = h;
       FM.core.player = id;
       FM.core.dd = id;
       var btn = document.getElementById(id);
       if (btn) { btn.setAttribute('aria-expanded', 'true'); btn.focus(); }
-    }).catch(function (err) { FM.core.clog('Player menu response failed: ' + err.message); FM.core.say('The player menu could not be confirmed.'); });
+    }).catch(function (err) {
+      if (!FM.dropdown.adopt(opening)) { return; }
+      FM.core.command('/dropdown/close?id=' + encodeURIComponent(id), function () {});
+      FM.core.clog('Player menu response failed: ' + err.message);
+      FM.core.say('The player menu could not be confirmed.');
+      if (FM.core.ddpend) { FM.core.refresh(); }
+    });
   },
 
   // Re-read the open panel in place after a commit: fresh values, card stays expanded, focus
@@ -1906,6 +2096,7 @@ FM.player = {
   },
 
   collapse: function (id) {
+    if (FM.dropdown.committing) { return; }
     FM.core.dd = null; FM.core.player = null;
     FM.core.command('/dropdown/close?id=' + encodeURIComponent(id), function () {
       var panel = document.getElementById(id + '-panel');
@@ -2045,6 +2236,11 @@ FM.dialog = {
     if (dialog && (!FM.dialog.state || FM.dialog.pending === FM.dialog.identity(dialog))) {
       if(!FM.dialog.state){FM.dialog.state={key:FM.dialog.identity(dialog)};FM.dialog.stack.push(FM.dialog.state);}
       FM.dialog.pending = null;
+      // Back can recreate an overlay with a new binding. Preserve the exact
+      // history link already focused inside it before announcing a new title.
+      var saved = FM.core.historyFocus, active = document.activeElement;
+      if (saved && saved.key === FM.core.historyKey(FM.core.historyIndex, FMTOKEN)
+          && active && active.id === saved.id && dialog.contains(active)) { return; }
       var title = document.getElementById(dialog.getAttribute('aria-labelledby') || dialog.getAttribute('data-fm-overlay-title')) || dialog;
       title.setAttribute('tabindex', '-1'); title.focus(); return;
     }
@@ -2265,6 +2461,8 @@ FM.matchchord = {
     var taps = (d === FM.matchchord.lastDigit && now - FM.matchchord.lastTime < FM.matchchord.TAP_MS) ? 2 : 1;
     FM.matchchord.lastDigit = taps === 2 ? null : d; // a triple tap starts a fresh single
     FM.matchchord.lastTime = now;
+    var origin = FM.core.screenIdentity(FMTOKEN);
+    var eventRevision = FM.core.screenEventRevision;
     FM.core.command('/matchchord?digit=' + d + '&taps=' + taps, function (t) {
       // 'menubrowser' is a protocol token, not speech: Alt+M outside a match (the server owns
       // the match gate) focuses the title bar's Menu browser tree.
@@ -2274,7 +2472,9 @@ FM.matchchord = {
         if (FM.dropdown.is(dropdown)) { dropdown.focus(); FM.dropdown.load(dropdown, []); }
         else { FM.core.refresh(); }
       }
-      else if (t) { FM.core.say(t); } else { FM.core.refresh(); }
+      else if (t) { FM.core.say(t); }
+      else if (/^[1-6]$/.test(d)) { FM.core.refreshNavigation(origin, eventRevision); }
+      else { FM.core.refresh(); }
     });
     return true;
   },
@@ -2733,6 +2933,7 @@ FM.messages = {
 // the modal keeps Escape for itself.
 FM.msgview = {
   opening: 0, // dispatched opens retain their native handles until the replies finish
+  deliveredOpen: null, // one matching screen event may still be on its way
   pendingOpen: null, // undispatched intent while an actual body is being replaced
   viewObserved: false,
   wantBody: false,   // focus the message body on the next refresh (set on a successful open)
@@ -2745,6 +2946,37 @@ FM.msgview = {
   searchReturn: null,
 
   active: function () { return hasMsgView(FMTOKEN); },
+
+  acknowledgeOpen: function (body, hard, neutral) {
+    FM.msgview.deliveredOpen = null;
+    var core = FM.core;
+    var id = FM.msgview.returnMessageId;
+    if (!body.t || !hasMsgView(body.t) || hasMenu(body.t)
+        || !FM.msgview.wantBody || FM.msgview.viewObserved || !id) return false;
+    var owner = document.querySelector('[data-fm-message-view-id]');
+    if (!owner || owner.getAttribute('data-fm-message-view-id') !== id
+        || !document.querySelector('[data-fm-msg-body]')) return false;
+    // Only the exact completed modal may cover the opening notification.
+    // A restructure, a different names revision or another action still reads.
+    if (body.completeMessage && core.historyReady && !hard && !neutral
+        && !core.pendingHard && !core.pendingNeutral) {
+      if (core.pending && core.pendingScreen === body.t) {
+        core.pending = false;
+        core.pendingScreen = null;
+      } else if (!core.pending && core.screenEventOwner !== core.screenIdentity(body.t)) {
+        FM.msgview.deliveredOpen = body.t;
+      }
+    }
+    return true;
+  },
+
+  consumeOpenEvent: function (token) {
+    var delivered = FM.msgview.deliveredOpen;
+    FM.msgview.deliveredOpen = null;
+    return !!delivered && token === delivered && token === FMTOKEN
+      && !FM.core.refreshing && !FM.core.pending && !FM.core.dd
+      && !(FM.dropdown && FM.dropdown.pending) && FM.msgview.viewObserved && !FM.msgview.opening;
+  },
 
   observeToken: function (token, fromBody) {
     if (!token) { return; }
@@ -2788,6 +3020,7 @@ FM.msgview = {
   returnScreen: function (token) { return FM.core.screenIdentity(stripMsgView(token)); },
 
   beginClose: function () {
+    FM.msgview.deliveredOpen = null;
     var origin = FM.msgview.searchReturn;
     if (!origin) { return; }
     if (FM.core.historyKey(0, stripMsgView(FMTOKEN)) === origin.key) { FM.msgview.searchReturn = null; return; }
@@ -2860,6 +3093,7 @@ FM.msgview = {
 
   openNow: function (id) {
     if (FM.msgview.opening) { return; }
+    FM.msgview.deliveredOpen = null;
     // After simulation, the first email can be opened while Portal Overview is still transitioning
     // into Messages; its filter DOM is not yet a reliable description of the destination. Defer
     // deciding whether this is an Unread flow until close, when the destination inbox has settled.
@@ -2899,7 +3133,7 @@ FM.msgview = {
         // handler's main-thread steps. Flush its coalesced read only after the
         // reply, including uncertain transport outcomes. Never replay.
         var hard = FM.core.pendingHard;
-        FM.core.pending = false; FM.core.pendingHard = false; FM.core.pendingNeutral = false;
+        FM.core.pending = false; FM.core.pendingScreen = null; FM.core.pendingHard = false; FM.core.pendingNeutral = false;
         FM.core.refresh(hard);
       });
   },
@@ -3294,10 +3528,12 @@ FM.date = {
   openId: null,
   generation: 0,
   picking: false,
+  committing: null,
   pad: function (n) { return n < 10 ? '0' + n : '' + n; },
   daysInMonth: function (y, m) { return new Date(y, m, 0).getDate(); },
 
   toggle: function (id) {
+    if (FM.date.picking) { return; }
     var panel = document.getElementById(id + '-panel');
     if (!panel) { return; }
     if (panel.firstChild) { FM.date.close(id); } else { FM.date.openCal(id, 0, 0); }
@@ -3305,6 +3541,7 @@ FM.date = {
 
   // Fetch the grid for a month and run onLoaded(panel) once it is in the DOM.
   fetchMonth: function (id, y, m, onLoaded) {
+    if (FM.date.picking) { return; }
     var owner = FM.core.screenIdentity(FMTOKEN), generation = ++FM.date.generation;
     FM.date.openId = id; FM.core.dd = id;
     var url = '/date/cal?id=' + encodeURIComponent(id) + '&screen=' + encodeURIComponent(FMTOKEN) + (y ? ('&year=' + y + '&month=' + m) : '');
@@ -3401,11 +3638,16 @@ FM.date = {
     if (FM.date.picking) { return; }
     var generation = FM.date.generation, owner = FM.core.screenIdentity(FMTOKEN);
     FM.date.picking = true;
-    FM.core.command('/date/set?id=' + encodeURIComponent(id) + '&value=' + encodeURIComponent(value) + '&screen=' + encodeURIComponent(FMTOKEN), function (t) {
+    var selection = { date: true, accepted: false };
+    FM.date.committing = selection;
+    selection.promise = FM.core.command('/date/set?id=' + encodeURIComponent(id) + '&value=' + encodeURIComponent(value) + '&screen=' + encodeURIComponent(FMTOKEN), function (t) {
         if (generation !== FM.date.generation || FM.date.openId !== id || owner !== FM.core.screenIdentity(FMTOKEN)) { return; }
         FM.date.picking = false;
         FM.core.say(t);
-        if (t.indexOf('Set to ') === 0) {
+        selection.accepted = t.indexOf('Set to ') === 0;
+        if (selection.accepted) {
+          var panel = document.getElementById(id + '-panel');
+          var ownsFocus = panel && panel.contains(document.activeElement);
           FM.date.teardown();
           // Move focus to the disclosure button (stable id) so the refresh restores focus there,
           // collapsed and showing the new date. Hard refresh, like the pitch move: the focused
@@ -3413,19 +3655,23 @@ FM.date = {
           // stale (only the player's F5 cleared it). The full replace rebuilds the buffer and the
           // restore focuses a FRESH button, announcing the new date.
           var b = document.getElementById(id);
-          if (b) { b.focus(); }
+          if (b && ownsFocus) { b.focus(); }
           FM.core.refresh(true);
         }
         // Otherwise the date was refused: spoken above, panel stays open for another pick.
       }, function (err, owningScreen) {
-        if (owningScreen && FM.date.openId === id) { FM.date.close(id, true); }
+        if (owningScreen && generation === FM.date.generation && FM.date.openId === id) { FM.date.close(id, true); }
+      }).finally(function () {
+        if (FM.date.committing === selection) { FM.date.committing = null; }
       });
+    return selection.promise;
   },
 
   // The calendar shares the existing interaction gate with dropdowns. Releasing
   // it also invalidates a late month response, so Escape cannot reopen the grid.
   teardown: function () {
     var id = FM.date.openId;
+    FM.date.committing = null;
     FM.date.openId = null; FM.date.generation++; FM.date.picking = false;
     if (!id) { return; }
     var panel = document.getElementById(id + '-panel');
@@ -3436,6 +3682,7 @@ FM.date = {
   },
 
   close: function (id, noRefresh) {
+    if (FM.date.picking && !noRefresh) { return; }
     FM.date.teardown();
     var btn = document.getElementById(id);
     if (btn) { btn.focus(); }
@@ -5305,6 +5552,13 @@ if (typeof FM_CAPABILITIES === 'undefined' || FM_CAPABILITIES.matchAudio !== fal
 // FMTOKEN, committing the outgoing screen's focus under the old token before adopting the new
 // one from the /body response. EventSource auto-reconnects if the stream drops.
 var FMES = new EventSource('/events');
+FMES.addEventListener('open', function () {
+  FM.msgview.deliveredOpen = null;
+  FM.core.deliveredScreen = null;
+  FM.core.confirmedScreen = null;
+  FM.core.screenEventAt = 0;
+  FM.core.screenEventToken = null;
+});
 // EventSource auto-reconnects if the stream drops; the server's first tick on a fresh connection
 // re-sends 'screen' (its lastToken resets to null), so a reconnect re-reads on its own.
 // An open cascading context menu folds a "menu:" segment into the screen token (ServerText
@@ -5348,6 +5602,8 @@ FMES.addEventListener('screen', function (e) {
   var nowMenu = hasMenu(e.data);
   var wasMsg = hasMsgView(FMTOKEN);
   var nowMsg = hasMsgView(e.data);
+  if (FM.core.consumeScreenEvent(e.data, Number(e.lastEventId))) return;
+  if (FM.msgview.consumeOpenEvent(e.data)) return;
   // Closing the Message view over the stashed list page: restore it instantly (the menu-close
   // pattern), focus returning to the screen's remembered position — the row that opened the
   // message. A base mismatch (the screen beneath changed, e.g. the view self-closed after an
@@ -5392,11 +5648,11 @@ FMES.addEventListener('screen', function (e) {
   // A menu just opened (companion-driven opens set this too, before their own resync advances
   // FMTOKEN; this covers in-game opens where SSE is the only signal): its first stop takes focus.
   if (nowMenu && !wasMenu) { FM.contextmenu.wantFirst = true; }
-  // Always re-read: the server only emits 'screen' on a real identity change, and an optimistic
+  // Request a new read: an optimistic
   // post-action refresh may have already advanced FMTOKEN to a half-built version of the new
   // screen, so deduping on e.data === FMTOKEN would leave the surface stuck on that partial read.
   if (identityChanged) { FM.core.abandonInteractionForScreenChange(); }
-  FM.core.refreshOrDefer();
+  FM.core.refreshOrDefer(false, e.data);
 });
 // Settle: the server saw the panel's structure change within the short window after a navigation
 // (content that populated late). Re-read the screen; morph patches it in gently so the cursor is
@@ -5408,7 +5664,9 @@ FMES.addEventListener('screen', function (e) {
 // settled. Trailing edge only — the first wave is the least correct of them, so there is nothing
 // worth showing early. A screen change cancels the pending timer via abandonInteractionForScreenChange.
 FMES.addEventListener('restructure', function () {
-  if (!document.getElementById('fmscore')) { FM.core.refreshOrDefer(true); return; }
+  if (!document.getElementById('fmscore') && !document.querySelector('[data-fm-player-change]')) {
+    FM.core.refreshOrDefer(true); return;
+  }
   if (FM.core.restructureTimer) { clearTimeout(FM.core.restructureTimer); }
   FM.core.restructureTimer = setTimeout(function () {
     FM.core.restructureTimer = null;

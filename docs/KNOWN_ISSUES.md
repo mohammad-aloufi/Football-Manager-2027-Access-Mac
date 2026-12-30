@@ -1,12 +1,101 @@
 # Known issues and testing boundaries
 
 The maintainer has played through a full career with a screen reader. Steam
-FM27 27.2.1, build 27314995, is the primary target for 0.9.0. Fresh Xbox PC
+FM27 27.2.1, build 27314995, is the primary target for 0.10.0. Fresh Xbox PC
 and Epic launch checks and some multiplayer and Draft scenarios are pending.
 [Testing record](TESTING.md) · [Player guide](user/FM27Access-UserGuide.html)
 
 The entries below record known issues and what each test session covered.
 References to spoken NVDA in individual entries describe that specific session.
+
+## Men's career playthrough
+
+The December 29 follow-up covered a fifth fixture and retested the quick
+interview, pre-match table, tactical titles and match artwork. The Preston
+negotiation confirmed the part-time sprite on ContractImage. Other contract
+types and the separate ContractIcon template need their own live checks.
+Some formation panels briefly showed an unknown control during binding in
+the first run. The later reports carried the formation text.
+
+The live xG choice changed the selected stage, while the native table
+continued to show ordinary league columns in this match. The Companion
+reads the available columns. The Data Hub checks covered the observed
+Arsenal and youth reports. Other chart types and the full career remain
+open for further testing.
+
+The initial set-piece wizard and early conversation checks overlapped with
+the automatic desktop Companion. The single-client checks covered the
+match editor, later interviews, contracts and the availability messages.
+The session used one men's career, one language and the Steam build.
+Manual NVDA, a cold Release launch, other stores, multiplayer, a full
+season and every screen variant remain outside this run.
+
+## Player Database
+
+The December 29 Arsenal results cover the native 1,000-player list.
+Opening and selection improved in the measured runs. Neutral refresh
+was slower and some openings still required a second body. Browser CPU
+throttling and held replies cover delivery order, with physical low-end
+hardware, manual NVDA and a new filtered scouting run still unverified.
+
+## Shared screen and audio reads
+
+The December 29 timings cover the native match check and audio read outside
+matches. The slowdown applied to the browser only. Live match playback,
+physical low-end hardware and manual NVDA speech remain outside this run.
+
+## Squad opening
+
+The December 29 measurements cover the Portuguese Arsenal career on Steam.
+The slow-browser run exercised held responses and focus restoration. The
+results depend on the team's size, view and native loading time. A physical
+lower-end PC and manual NVDA speech remain unverified for this change.
+
+## Live value reads
+
+The December 28 measurements cover individual Unity reads on Steam. The
+browser slowdown exercises navigation under delay. Lower-end hardware and
+manual NVDA speech remain unverified for these changes.
+
+## Panel and table checks
+
+The December 28 measurements cover native reads on one Steam installation.
+The delayed navigation run slowed the browser and held individual responses.
+Performance on lower-end hardware and manual NVDA speech remain unverified
+for this change.
+
+## Navigation under load
+
+The delayed navigation test throttled Chromium and held real responses.
+The Unity process ran at normal speed. Late controls and name revisions
+can still require additional reads. The measured timings do not establish
+performance on a particular low-end computer or spoken NVDA latency.
+
+## Streamed table performance
+
+The local Portal and Agenda timings cover neutral refreshes. Performance
+on lower-spec hardware and spoken NVDA timing remain unverified.
+
+## Message opening
+
+The local inbox tests eliminated duplicate reads for the measured openings.
+Native flips and embedded tables still vary in duration. Spoken NVDA timing
+and performance on the reporter's hardware remain unverified.
+
+## Live match substitutions
+
+The Steam test reproduced stale player cards and a missing pending notice.
+The 0.10.0 fix passed both substitution routes, including a refusal
+after all five changes. The reporter's laptop, spoken NVDA and JAWS, and
+other competition rules remain unverified. The delays were controlled in
+the Companion and during native readback. [Testing record](TESTING.md#live-match-substitutions--2026-12-28)
+
+## Recruitment Focus table
+
+The Portuguese Steam Companion was checked with NVDA browse navigation
+in both directions. The viewport and native selection confirmed movement.
+Audio capture was unavailable, so the spoken wording remains unverified.
+See the [testing record](TESTING.md#recruitment-focus-table--2026-12-28).
 
 ## Dropdown selections after Enter
 
@@ -50,7 +139,7 @@ schedules on Steam.
 
 ## Steam 27.2
 
-FM27 Access 0.9.0 targets Steam 27.2.1, build 27314995. The
+FM27 Access 0.10.0 targets Steam 27.2.1, build 27314995. The
 [testing record](TESTING.md) lists the screens and actions verified on Steam. Tactical
 comparisons for the previous two weeks and month were exercised. Longer
 periods, broader online and Draft scenarios, spoken NVDA, Xbox PC and Epic
@@ -75,7 +164,9 @@ remain open.
 Media response order was verified in the post-match interview and two
 post-match press conferences on Steam. The native question count was verified
 through an additional Portuguese post-match conference, including a change in
-the total. Other press variants and spoken NVDA remain open.
+the total. The post-match invitation was also verified from the Portal
+and Messages ribbon, including resuming a conference. Other press variants
+and spoken NVDA remain open.
 
 One-to-one conversation order was verified for praising and criticizing
 conduct in the Steam Quick Chat. Other one-to-one meeting variants and spoken
