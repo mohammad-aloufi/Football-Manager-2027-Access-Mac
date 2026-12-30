@@ -15,8 +15,10 @@ important changes:
   says that a change worked only when the game has made it. Changes that are
   still waiting are shown at the top, and you can edit or cancel them there.
 - The recruitment focuses are a table with one focus per row.
-- Set-piece instructions, contract bonuses, youth lineups, the table before a
-  match and the charts in the Data Hub have clearer names.
+- Set-piece instructions can be moved from one category to another, also into an
+  empty one.
+- Contract bonuses, youth lineups, the table before a match and the charts in the
+  Data Hub have clearer names.
 - The button for a press conference opens the invitation in Messages.
 
 ## 0.9.0 - 2026-12-26
