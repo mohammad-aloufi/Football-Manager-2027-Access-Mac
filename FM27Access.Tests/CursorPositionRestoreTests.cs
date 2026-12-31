@@ -246,6 +246,54 @@ public class CursorPositionRestoreTests : IDisposable
     }
 
     [Fact]
+    public void ASecondShortVisitDoesNotSaveTheTemporaryHeaderInsteadOfTheRow()
+    {
+        var first = new FakeElement("Alpha", "button");
+        var saved = new FakeElement("Beta", "button");
+        _elements.AddRange(new[] { first, saved });
+        NavigationManager.OnPanelReady("list", "List", false);
+        NavigationManager.MoveCursor(NavigationDirection.Down);
+        NavigationManager.OnPanelReady("details", "Details", false);
+
+        _elements.Clear();
+        _elements.Add(new FakeElement("Header", "text"));
+        NavigationManager.OnPanelClosed("details");
+        Assert.True(NavigationManager.NeedsCursorRestore);
+        NavigationManager.OnPanelReady("popup", "Popup", false);
+        _elements.Add(saved);
+        NavigationManager.OnPanelClosed("popup");
+        Assert.Same(saved, NavigationManager.GetCurrentElement());
+        Assert.False(NavigationManager.NeedsCursorRestore);
+    }
+
+    [Fact]
+    public void DeferredRestoreRespectsManualMovementWhileRowsBind()
+    {
+        _elements.Add(new FakeElement("Alpha", "button"));
+        var saved = new FakeElement("Beta", "button");
+        _elements.Add(saved);
+        NavigationManager.OnPanelReady("list", "List", false);
+        NavigationManager.MoveCursor(NavigationDirection.Down);
+        NavigationManager.OnPanelReady("details", "Details", false);
+
+        _elements.Clear();
+        _elements.Add(new FakeElement("Header", "text"));
+        var choice = new FakeElement("Filter", "button");
+        _elements.Add(choice);
+        NavigationManager.OnPanelClosed("details");
+        Assert.True(NavigationManager.NeedsCursorRestore);
+        NavigationManager.MoveCursor(NavigationDirection.Down);
+        Assert.Same(choice, NavigationManager.GetCurrentElement());
+
+        _elements.Add(saved);
+        _spoken.Clear();
+        NavigationManager.TryRestoreCursor();
+        Assert.Same(choice, NavigationManager.GetCurrentElement());
+        Assert.False(NavigationManager.NeedsCursorRestore);
+        Assert.Empty(_spoken);
+    }
+
+    [Fact]
     public void DeferredRestoreCancelsOnPanelChange()
     {
         var panelA = "PanelA";
@@ -466,6 +514,22 @@ public class CursorPositionRestoreTests : IDisposable
 
         Assert.Equal(_elements[0], NavigationManager.GetCurrentElement());
         Assert.Contains(_spoken, s => s.Contains("Delta, button"));
+    }
+
+    [Fact]
+    public void ASecondRescanUsesTheNewlyAnnouncedFallback()
+    {
+        RebuildElementsAs("Alpha", "Beta");
+        NavigationManager.OnPanelReady("list", "List", false);
+        NavigationManager.MoveCursor(NavigationDirection.Down);
+        RebuildElementsAs("Filter", "Gamma");
+        Assert.False(NavigationManager.RescanPanel());
+        Assert.Same(_elements[0], NavigationManager.GetCurrentElement());
+        _spoken.Clear();
+        RebuildElementsAs("Filter", "Beta");
+        Assert.True(NavigationManager.RescanPanel());
+        Assert.Same(_elements[0], NavigationManager.GetCurrentElement());
+        Assert.Empty(_spoken);
     }
 
     [Fact]

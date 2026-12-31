@@ -16,7 +16,7 @@ internal sealed class PanelTracker
 
     private bool _activeIsLoadingScreen;
 
-    private record struct SavedPanel(object Panel, string Title);
+    private record struct SavedPanel(object Panel, string Title, bool IsLoadingScreen = false);
     private readonly Stack<SavedPanel> _panelStack = new();
 
     /// <summary>
@@ -33,9 +33,18 @@ internal sealed class PanelTracker
 
         if (isLoadingScreen)
         {
+            // Repeated load callbacks can carry a new managed wrapper for
+            // the current native panel. Keep its latest metadata only.
+            if (_activeIsLoadingScreen && SameInstance(ActivePanel, panel))
+            {
+                ActivePanel = panel;
+                ActivePanelTitle = title;
+                return;
+            }
             _session.Memory.CommitCursorPosition();
             if (ActivePanel != null)
-                _panelStack.Push(new SavedPanel(ActivePanel, ActivePanelTitle));
+                _panelStack.Push(new SavedPanel(ActivePanel, ActivePanelTitle, _activeIsLoadingScreen));
+            _session.Memory.ClearLastAnnouncement();
             ActivePanel = panel;
             ActivePanelTitle = title;
             _activeIsLoadingScreen = true;
@@ -49,6 +58,7 @@ internal sealed class PanelTracker
         // Stack them silently so focus stays on the loading screen.
         if (_activeIsLoadingScreen)
         {
+            RemoveStackedInstance(panel);
             _panelStack.Push(new SavedPanel(panel, title));
             Log.Info($"[NavigationManager] Deferred panel \"{title}\" — loading screen is active.");
             return;
@@ -92,48 +102,33 @@ internal sealed class PanelTracker
         Log.Info($"[NavigationManager] Panel ready: \"{title}\", cursor={_session.Cursor.Current?.Role ?? "none"}");
     }
 
+    private void RemoveStackedInstance(object panel)
+    {
+        var temp = new Stack<SavedPanel>();
+        while (_panelStack.Count > 0)
+        {
+            var entry = _panelStack.Pop();
+            if (!SameInstance(entry.Panel, panel))
+                temp.Push(entry);
+        }
+        while (temp.Count > 0)
+            _panelStack.Push(temp.Pop());
+    }
+
     internal bool OnPanelClosed(object panel)
     {
+        // Cycling and the Continue jump can make a stacked panel active
+        // without removing its history entry. It cannot be restored on close.
+        RemoveStackedInstance(panel);
         if (!SameInstance(ActivePanel, panel))
         {
-            // A non-active panel closed (e.g. a panel lower in the stack).
-            // Remove it from the stack if present.
-            var temp = new Stack<SavedPanel>();
-            while (_panelStack.Count > 0)
-            {
-                var entry = _panelStack.Pop();
-                if (!SameInstance(entry.Panel, panel))
-                    temp.Push(entry);
-            }
-            while (temp.Count > 0)
-                _panelStack.Push(temp.Pop());
-
             Log.Info("[NavigationManager] Non-active panel closed, removed from stack.");
             return false;
         }
 
         _session.Memory.CommitCursorPosition();
-        _session.Cursor.Current = null;
-        ActivePanel = null;
-        ActivePanelTitle = null;
-        _activeIsLoadingScreen = false;
-        _session.Memory.ClearLastAnnouncement();
-
-        if (_panelStack.Count > 0)
-        {
-            var restored = _panelStack.Pop();
-            ActivePanel = restored.Panel;
-            ActivePanelTitle = restored.Title;
-
-            NotifyActivePanelChanged(restored.Panel);
-            _session.AnnouncePanelEntry(restored.Panel, restored.Title);
-            Log.Info($"[NavigationManager] Restored panel: \"{restored.Title}\", cursor={_session.Cursor.Current?.Role ?? "none"}");
-        }
-        else
-        {
+        if (!RestorePreviousPanel())
             Log.Info("[NavigationManager] Panel closed, no panel to restore.");
-        }
-
         return true;
     }
 
@@ -148,27 +143,37 @@ internal sealed class PanelTracker
             return;
 
         Log.Info("[NavigationManager] Force-dismissing loading screen (ProcessingCard workaround).");
+        RestorePreviousPanel();
+    }
 
+    private bool RestorePreviousPanel()
+    {
+        _browsing = false;
         _session.Cursor.Current = null;
         ActivePanel = null;
         ActivePanelTitle = null;
         _activeIsLoadingScreen = false;
         _session.Memory.ClearLastAnnouncement();
 
-        if (_panelStack.Count > 0)
+        if (!_panelStack.TryPop(out var restored)) return false;
+        ActivePanel = restored.Panel;
+        ActivePanelTitle = restored.Title;
+        _activeIsLoadingScreen = restored.IsLoadingScreen;
+        NotifyActivePanelChanged(restored.Panel);
+        if (_activeIsLoadingScreen)
         {
-            var restored = _panelStack.Pop();
-            ActivePanel = restored.Panel;
-            ActivePanelTitle = restored.Title;
-
-            NotifyActivePanelChanged(restored.Panel);
-            _session.AnnouncePanelEntry(restored.Panel, restored.Title);
-            Log.Info($"[NavigationManager] Restored panel: \"{restored.Title}\", cursor={_session.Cursor.Current?.Role ?? "none"}");
+            _session.Cursor.NeedsRescan = true;
+            return true;
         }
+        _session.AnnouncePanelEntry(restored.Panel, restored.Title);
+        Log.Info($"[NavigationManager] Restored panel: \"{restored.Title}\", cursor={_session.Cursor.Current?.Role ?? "none"}");
+        return true;
     }
 
     internal void CyclePanel(int direction)
     {
+        if (_activeIsLoadingScreen) return;
+
         var host = NavigationManager.Host;
         if (host?.Panels.GetAllOpen == null || host.Panels.NavigableLayers == null) return;
 
@@ -222,6 +227,8 @@ internal sealed class PanelTracker
 
     internal void JumpToContinueButton()
     {
+        if (_activeIsLoadingScreen) return;
+
         var host = NavigationManager.Host;
         if (host?.Panels.FindContinueButton == null) return;
 

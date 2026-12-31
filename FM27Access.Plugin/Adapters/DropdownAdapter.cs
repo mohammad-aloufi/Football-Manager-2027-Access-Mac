@@ -47,6 +47,21 @@ internal class DropdownAdapter : PluginAdapterBase
         // win over field-label resolution, which would otherwise walk up into the screen chrome and
         // adopt the page title or version string ("FM26", "26.3.2").
         var selfLabel = FindSelectionFieldLabel();
+        if (selfLabel != null && Element.name == "dropdown-base-regular-trailing-icon-label"
+            && Element.TryCast<SI.Bindable.SIDropdown>()?.SelectionValueBinding.m_path is
+                "game.detaillevelinternational" or "game.detaillevelclub" or "rulegroup.detaillevel"
+                or "competition.competition.detaillevel"
+            && ElementBridge.IsInPanel(Element, "MatchDetailLevel"))
+        {
+            // The trailing label holds the selected detail level. Its row
+            // supplies the competition, group or bulk action. Reuse the
+            // existing correction for the game's duplicated bulk caption.
+            string subject = FindFieldLabel();
+            if (FieldLabelContainer?.TryCast<SI.Bindable.SIText>() != null)
+                subject = Server.ServerText.RenameOr(new TextAdapter(FieldLabelContainer), subject);
+            subject = Server.ServerText.Clean(subject);
+            if (!string.IsNullOrWhiteSpace(subject)) return subject + ", " + selfLabel;
+        }
         if (selfLabel != null) return selfLabel;
 
         // A divided control names itself by its paired button (the Tactical Planner "Quick Pick"
@@ -66,7 +81,23 @@ internal class DropdownAdapter : PluginAdapterBase
         // selection becomes the value (see GetState). Only when the dropdown has no row label
         // does it fall back to naming itself by its current value, as a bare toolbar dropdown does.
         var fieldLabel = FindFieldLabel();
-        if (fieldLabel != null) return fieldLabel;
+        if (fieldLabel != null)
+        {
+            // The same destination can be configured for both continuation
+            // frequency and the initial page. Read its own section heading.
+            if (ElementBridge.IsInPanel(Element, "PreferencesFMMenuCard"))
+                for (var owner = Element.parent; owner != null; owner = owner.parent)
+                {
+                    if (owner.name is not ("ContinueFlow" or "LandingPagePreferencesBlock")) continue;
+                    var heading = owner.hierarchy.childCount > 0
+                        ? owner.hierarchy[0].TryCast<SI.Bindable.SIText>() : null;
+                    if (heading != null && ElementBridge.IsVisible(heading)
+                        && !string.IsNullOrWhiteSpace(heading.text))
+                        return Server.ServerText.Clean(heading.text) + ", " + fieldLabel;
+                    break;
+                }
+            return fieldLabel;
+        }
 
         var text = FindAllChildText();
         if (text != null) return text;
@@ -374,11 +405,56 @@ internal class DropdownAdapter : PluginAdapterBase
 
     public override string GetState() => ReadState(resolveNativeCaption: true);
 
+    private bool IsControllerMapping()
+        => Element.TryCast<SI.Bindable.SIDropdown>()?.SelectionValueBinding == "selectedKey"
+            && ElementBridge.IsInPanel(Element, "PreferencesFMMenuCard")
+            && (ElementBridge.IsInPanel(Element, "keyVariables") || ElementBridge.IsInPanel(Element, "KeyVariables"));
+
+    // The binding and option rows contain only controller glyphs. Use the
+    // image on the closed face or in the realized option's BindingRoot.
+    private static string ControllerCaption(VisualElement root, bool option = false)
+    {
+        var owner = option ? FindDescendantByTypeName(root, "BindingRoot")
+            : FindDescendantNamed(root, "SelectionField");
+        if (owner == null) return null;
+        var image = FindDescendantByTypeName(owner, "SIImage");
+        if (image == null || !ElementBridge.IsVisibleInHierarchy(image)) return null;
+        var sprite = SpriteHelper.ReadSpriteName(image);
+        if (sprite == null) return null;
+        if (sprite.EndsWith("_2x", System.StringComparison.Ordinal)
+            || sprite.EndsWith("_3x", System.StringComparison.Ordinal))
+            sprite = sprite[..^3];
+        return sprite switch
+        {
+            "left stick" => "Left stick",
+            "right stick" => "Right stick",
+            "left stick alt" => "Left stick button",
+            "right stick alt" => "Right stick button",
+            "dpad up" => "D-pad up",
+            "dpad down" => "D-pad down",
+            "dpad left" => "D-pad left",
+            "dpad right" => "D-pad right",
+            "a button" => "A button",
+            "b button" => "B button",
+            "x button" => "X button",
+            "y button" => "Y button",
+            "left bumper" => "Left bumper",
+            "right bumper" => "Right bumper",
+            "left trigger" => "Left trigger",
+            "right trigger" => "Right trigger",
+            "menu button" => "Menu button",
+            "view button" => "View button",
+            _ => null
+        };
+    }
+
     // Specialized adapters retain their original positional base state while
     // ordinary labelled icon-only fields can expose their real selected value.
     protected string ReadState(bool resolveNativeCaption)
     {
         if (Element.name == "SecondaryTabDropdownButton") return "";
+        if (resolveNativeCaption && IsControllerMapping() && ControllerCaption(Element) is { } key)
+            return key;
         // When the dropdown is named by its row label, the trailing slot carries the live
         // selection so it reads "Currency, dropdown, £ - UK Pound Sterling". A value-named
         // dropdown (no row label) has no distinct value to add, so it keeps the choice index
@@ -411,6 +487,11 @@ internal class DropdownAdapter : PluginAdapterBase
             var dropdown = GetDropdown();
             var selectedIndex = GetSelectedIndex();
             var count = (int)SIDropdownReflection.ChoicesCount.GetValue(dropdown);
+            // The native navigation callback moves SelectedIndex to the
+            // visited folder, even when the visible view never changed.
+            if (selectedIndex >= 0 && selectedIndex < count && IsNavigationView(typed)
+                && DoesChoiceHaveSublist(selectedIndex))
+                selectedIndex = ClosedViewIndex(typed, count);
 
             // A SelectedIndex of -1 is a menu with no current value (Set All, More, the squad
             // sub-tabs): there is nothing to orient against, so the positional "index of count"
@@ -442,10 +523,59 @@ internal class DropdownAdapter : PluginAdapterBase
     public int GetSelectedIndex()
     {
         var native = Element.TryCast<SI.Bindable.SIDropdown>();
-        var canonical = Server.NativeClauseSelection.CurrentIndex(native);
+        var canonical = Server.NativeClauseSelection.CurrentIndex(native)
+            ?? Server.NativeBookmarkSurface.FilterIndex(native);
         if (canonical.HasValue) return canonical.Value;
         var dropdown = GetDropdown();
         return (int)SIDropdownReflection.SelectedIndex.GetValue(dropdown);
+    }
+
+    private static bool IsNavigationView(SI.Bindable.SIDropdown dropdown)
+        => dropdown != null && (dropdown.name == "ViewDropdown" && dropdown.SelectionValueBinding == "selectedView"
+            || dropdown.name == "world-dropdown" && dropdown.SelectionValueBinding == "worldSelection");
+
+    private int ClosedViewIndex(SI.Bindable.SIDropdown dropdown, int count)
+    {
+        // The squad and tactics views wrap captions in RowData. World
+        // supplies DisplayValue directly on each of its own choices.
+        if (count > 200 || dropdown.m_choices?.Count != count)
+            return -1;
+        var caption = FindAllChildText();
+        if (string.IsNullOrEmpty(caption)) return -1;
+        var labels = new List<string>(count);
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var choice = Server.BindingRecords.RecordOf(dropdown.m_choices[i]);
+                if (choice == null) return -1;
+                var row = dropdown.name == "world-dropdown" ? choice
+                    : Server.BindingRecords.RecordOf(Server.BindingRecords.ReadField(choice, "RowData"));
+                if (row == null) return -1;
+                var label = Server.BindingRecords.TextOf(Server.BindingRecords.ReadField(row, "DisplayValue"));
+                if (string.IsNullOrEmpty(label)) return -1;
+                labels.Add(label);
+            }
+        }
+        catch (Il2CppInterop.Runtime.Il2CppException)
+        {
+            return -1;
+        }
+        int match = Server.ChoiceCaptionMatch.Unique(caption, labels);
+        return match >= 0 && !DoesChoiceHaveSublist(match) ? match : -1;
+    }
+
+    internal int GetInitialCursor(IReadOnlyList<string> choices, bool[] folders)
+    {
+        int current = GetSelectedIndex();
+        if (current < 0 || current >= folders.Length || !folders[current]
+            || choices.Count != folders.Length || !IsNavigationView(Element.TryCast<SI.Bindable.SIDropdown>()))
+            return current;
+
+        // Use the actual face only when the complete popup contains one
+        // matching leaf. Keep the game's cursor for a nested view whose
+        // title does not appear at this level, or an ambiguous caption.
+        return Server.ChoiceCaptionMatch.NavigationCursor(current, FindAllChildText(), choices, folders);
     }
 
     // A value-only widget can be checked after the event. Confirm that its
@@ -455,15 +585,46 @@ internal class DropdownAdapter : PluginAdapterBase
     private ulong CaptureValueBinding(SI.Bindable.SIDropdown dropdown, int selected, int requested,
         IReadOnlyList<string> choices)
     {
+        _resultViews = null;
+        _controllerChoices = null;
         if (selected < 0 || selected >= choices.Count) return 0;
         if (dropdown.SelectionEvents?.Events?.Count > 0) return 0;
         ulong key = dropdown.m_selectionValueBindingKey.m_key;
         if (key == 0) return 0;
+        if (IsResultView(dropdown) && choices.Count == 2)
+            _resultViews = new[] { choices[0], choices[1] };
+        if (IsControllerMapping()) _controllerChoices = choices;
         return Server.ChoiceCaptionMatch.Unique(ReadSelectionCaption(dropdown), choices) == selected
             && Server.ChoiceCaptionMatch.Unique(choices[requested], choices) == requested ? key : 0;
     }
 
     private Server.MatchMentalityReadback _matchMentality;
+    private string[] _resultViews;
+    private IReadOnlyList<string> _controllerChoices;
+
+    private static bool IsResultView(SI.Bindable.SIDropdown dropdown)
+        => dropdown.SelectionValueBinding == "current_display_option"
+            && ElementBridge.IsInPanel(dropdown, "LatestScoresCard")
+            && ElementBridge.IsInPanel(dropdown, "BindingExpect_LatestScoresCardBodyFixtures");
+
+    // The popup and the closed switch have independent translations.
+    // Match the visible branch to both native numeric values before
+    // using the corresponding label from this opening of this menu.
+    private string ReadResultView(SI.Bindable.SIDropdown dropdown)
+    {
+        var key = dropdown.m_selectionValueBindingKey;
+        var bindings = SI.Core.GameSubsystems.Get<SI.Bindable.BindingSubsystem>();
+        if (key.m_key == 0 || bindings == null) return null;
+        var face = FindByName(dropdown, "SelectionField");
+        var basic = face == null ? null : FindByName(face, "Basic");
+        var detailed = face == null ? null : FindByName(face, "Detailed");
+        if (basic == null || detailed == null) return null;
+        return Server.ChoiceCaptionMatch.ResultView(_resultViews, dropdown.SelectedIndex,
+            Server.BindingRecords.NumberOf(dropdown.SelectedValue),
+            Server.BindingRecords.NumberOf(bindings.Get(ref key)),
+            ElementBridge.IsVisibleInHierarchy(basic), ElementBridge.IsVisibleInHierarchy(detailed),
+            FindAllChildText());
+    }
 
     internal (int Index, string Caption) ReadValueBinding(ulong key)
     {
@@ -472,7 +633,8 @@ internal class DropdownAdapter : PluginAdapterBase
             return _matchMentality.Read(dropdown);
         if (dropdown == null || dropdown.panel == null || dropdown.m_selectionValueBindingKey.m_key != key
             || !ElementBridge.IsVisibleInHierarchy(dropdown)) return (-1, null);
-        return (dropdown.SelectedIndex, ReadSelectionCaption(dropdown));
+        return (Server.NativeBookmarkSurface.FilterIndex(dropdown) ?? dropdown.SelectedIndex,
+            ReadSelectionCaption(dropdown));
     }
 
     // The live standings use the stage's display title on the closed face
@@ -480,6 +642,24 @@ internal class DropdownAdapter : PluginAdapterBase
     // selected value and the write-back binding agree on the same stage.
     private string ReadSelectionCaption(SI.Bindable.SIDropdown dropdown)
     {
+        if (IsControllerMapping())
+        {
+            var inputKey = dropdown.m_selectionValueBindingKey;
+            var inputBindings = SI.Core.GameSubsystems.Get<SI.Bindable.BindingSubsystem>();
+            if (inputKey.m_key == 0 || inputBindings == null) return null;
+            var input = Server.BindingRecords.NumberOf(dropdown.SelectedValue);
+            if (input == null || input != Server.BindingRecords.NumberOf(inputBindings.Get(ref inputKey))) return null;
+            // Only the popup carries the additional default marker. Verify
+            // the current numeric binding and the glyph before using it.
+            var glyph = ControllerCaption(dropdown);
+            var index = dropdown.SelectedIndex;
+            if (glyph == null || _controllerChoices == null || index < 0 || index >= _controllerChoices.Count)
+                return null;
+            var choice = _controllerChoices[index];
+            return choice == glyph || choice.StartsWith(glyph + ", ", System.StringComparison.Ordinal)
+                ? choice : null;
+        }
+        if (_resultViews != null && IsResultView(dropdown)) return ReadResultView(dropdown);
         if (dropdown.SelectionValueBinding != "selectedstagemenu"
             || !ElementBridge.IsInPanel(dropdown, "LiveTableCard")) return FindAllChildText();
         var key = dropdown.m_selectionValueBindingKey;
@@ -553,7 +733,8 @@ internal class DropdownAdapter : PluginAdapterBase
     internal bool ConfirmSelection(int index, IReadOnlyList<string> valueChoices, out ulong valueKey)
     {
         var dropdown = GetDropdown();
-        var indexBefore = (int)SIDropdownReflection.SelectedIndex.GetValue(dropdown);
+        var indexBefore = Server.NativeBookmarkSurface.FilterIndex((SI.Bindable.SIDropdown)dropdown)
+            ?? (int)SIDropdownReflection.SelectedIndex.GetValue(dropdown);
         Speech.Log.Info($"[Dropdown] ConfirmSelection: requesting index {index}, current SelectedIndex={indexBefore}");
 
         valueKey = 0;
@@ -896,7 +1077,7 @@ internal class DropdownAdapter : PluginAdapterBase
     /// every option is a rating). The stars are drawn from sprites, so the text collection misses
     /// them; the rating is read off the FMStarRatingTemp and read in words ("2 and a half stars").
     /// </summary>
-    private static RowRead TryReadRowLabel(VisualElement row, out string label)
+    private RowRead TryReadRowLabel(VisualElement row, out string label)
     {
         label = null;
         var texts = new List<string>();
@@ -916,6 +1097,13 @@ internal class DropdownAdapter : PluginAdapterBase
             else Speech.Degrade.Note($"dropdown row \"{string.Join(", ", texts)}\": star rating unbound");
         }
 
+        if (IsControllerMapping())
+        {
+            label = ControllerCaption(row, option: true);
+            if (label == null) return RowRead.NotReady;
+            if (texts.Count > 0) label += ", " + string.Join(", ", texts);
+            return RowRead.Ok;
+        }
         if (texts.Count == 0) return RowRead.Empty;
         label = string.Join(", ", texts);
         return RowRead.Ok;
@@ -1237,7 +1425,7 @@ internal class DropdownAdapter : PluginAdapterBase
         return row == null ? null : StarRatingHelper.FindDescendantByType(row, "SIDropdown");
     }
 
-    public void TriggerChildOpen(int index)
+    public System.IntPtr TriggerChildOpen(int index)
     {
         var dropdown = GetDropdown();
         var childElement = FindChoiceChild(dropdown, index);
@@ -1257,6 +1445,7 @@ internal class DropdownAdapter : PluginAdapterBase
         // Harvesting a large list leaves a different window realized. Resolve the
         // child's actual row after scrolling, rather than indexing the controller pool.
         new DropdownAdapter(childElement).ShowDropdownDirect();
+        return childElement.Pointer;
     }
 
     internal bool PrepareChoice(int index)
@@ -1269,11 +1458,12 @@ internal class DropdownAdapter : PluginAdapterBase
 
     // Read the actual absolute row again immediately before invoking a native
     // command. A harvested flag is presentation state, not permission to act.
-    internal bool TryReadChoiceDisabled(int index, out bool disabled)
+    internal bool TryReadChoiceDisabled(int index, out bool disabled, string expectedLabel = null)
     {
         disabled = false;
         var row = FindRealizedRow(GetDropdown(), index);
-        if (row == null || TryReadRowLabel(row, out _) != RowRead.Ok) return false;
+        if (row == null || TryReadRowLabel(row, out var label) != RowRead.Ok
+            || (expectedLabel != null && label != expectedLabel)) return false;
         disabled = AnyDisabledInSubtree(row);
         return true;
     }

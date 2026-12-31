@@ -1,12 +1,40 @@
 # Known issues and testing boundaries
 
 The maintainer has played through a full career with a screen reader. Steam
-FM27 27.2.1, build 27314995, is the primary target for 0.10.0. Fresh Xbox PC
-and Epic launch checks and some multiplayer and Draft scenarios are pending.
+FM27 27.2.1, build 27314995, is the primary target for 0.12.0.
 [Testing record](TESTING.md) · [Player guide](user/FM27Access-UserGuide.html)
 
 The entries below record known issues and what each test session covered.
 References to spoken NVDA in individual entries describe that specific session.
+
+## FM27 Access 0.12.0
+
+The native checks used an offline Arsenal career on Steam. The game can
+show different numbers of messages or fixtures as it scrolls a list.
+Use the paging controls to reach the remaining items. The Companion
+announces the date shown by the results when the selected round differs.
+Other career states, Xbox PC, Epic and spoken NVDA remain outside this
+round of testing. [Testing record](TESTING.md)
+
+## Stability audit for 0.11.0
+
+On Steam 27314995, clearing a training override can change the underlying
+sessions. In the disposable Arsenal career, Limpar removed the modified
+flag for the week of September 21. The game replaced Estilo de passe
+with Intensidade da pressão in the first session on the 21st and the
+second on the 23rd. Both the native text and the Companion showed these
+changes. Reloading the untouched checkpoint restored all 35 days.
+
+The local follow-up confirmed a transient incorrect outcome on a recycled
+calendar row. The corrected reader agreed with the native Coventry match
+report across repeated page and filter changes. The tested Arsenal schedule
+had known kick-off times. The player's own filters and NVDA heading sequence
+remain unverified. See [testing](TESTING.md).
+
+The controlled checks covered delayed Continue responses, substitutions and
+fixture headings. A played-only filter or a first page filled with completed
+matches can reproduce the reported view of a schedule without upcoming fixtures.
+[Audit findings](stability-audit/FINAL_REPORT.md)
 
 ## Men's career playthrough
 
@@ -139,7 +167,7 @@ schedules on Steam.
 
 ## Steam 27.2
 
-FM27 Access 0.10.0 targets Steam 27.2.1, build 27314995. The
+FM27 Access 0.12.0 targets Steam 27.2.1, build 27314995. The
 [testing record](TESTING.md) lists the screens and actions verified on Steam. Tactical
 comparisons for the previous two weeks and month were exercised. Longer
 periods, broader online and Draft scenarios, spoken NVDA, Xbox PC and Epic

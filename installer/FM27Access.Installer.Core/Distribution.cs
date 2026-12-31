@@ -9,11 +9,13 @@ public sealed record SemVersion(int Major, int Minor, int Patch, string Pre = ""
 {
     public static SemVersion Parse(string value)
     {
-        var m = Regex.Match(value, @"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$");
-        if (!m.Success || m.Groups[4].Value.Split('.').Any(p => p.Length > 1 && p.All(char.IsAsciiDigit) && p[0] == '0'))
+        var m = Regex.Match(value ?? "", @"\Av?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z");
+        if (!m.Success || m.Groups[4].Value.Split('.').Any(p => p.Length > 1 && p.All(char.IsAsciiDigit) && p[0] == '0')
+            || !int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int major)
+            || !int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int minor)
+            || !int.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int patch))
             throw new InvalidDataException("Invalid semantic version.");
-        return new(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture),
-            int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture), m.Groups[4].Value);
+        return new(major, minor, patch, m.Groups[4].Value);
     }
     public int CompareTo(SemVersion? other)
     {
@@ -104,6 +106,7 @@ public static class Distribution
         long total = 0;
         foreach (var f in m.Files)
         {
+            if (f is null) throw new InvalidDataException("Invalid managed file entry.");
             Relative(f.Path);
             if (!paths.Add(f.Path) || !IsHash(f.Sha256) || f.Size < 0 || f.Size > 1024L * 1024 * 1024
                 || (f.Kind switch { "mod" => !IsModPath(f.Path), "loader" => !IsLoaderPath(f.Path), "config" => f.Path != "BepInEx/config/BepInEx.cfg", _ => true })
@@ -129,10 +132,26 @@ public static class Distribution
     public static void Save<T>(string path, T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string temp = path + ".new";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-        { JsonSerializer.Serialize(stream, value, Json); stream.Flush(true); }
-        File.Move(temp, path, true);
+        string temp = path + ".new-" + Guid.NewGuid().ToString("N");
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                JsonSerializer.Serialize(stream, value, Json);
+                stream.Flush(true);
+            }
+            File.Move(temp, path, true);
+            created = false;
+        }
+        finally { if (created) File.Delete(temp); }
+    }
+    internal static void RestoreState(string path, byte[]? original)
+    {
+        if (original is null) { if (File.Exists(path)) File.Delete(path); }
+        else if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(original))
+            File.WriteAllBytes(path, original);
     }
     public static T Read<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json)
         ?? throw new InvalidDataException("Invalid state document.");

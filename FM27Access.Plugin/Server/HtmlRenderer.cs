@@ -163,7 +163,7 @@ internal static class HtmlRenderer
     // under the panel's own profile: registers handles and reads non-table stops live as it emits.
     internal static void RenderSection(StringBuilder sb, string title, List<ScreenWalker.RenderItem> items,
         int index, int headingLevel, bool showBack, bool isLoading = false, ScreenWalker.StopItem renderedInHeader = null,
-        ScreenWalker.StopItem dialogDescription = null)
+        ScreenWalker.StopItem dialogDescription = null, NavigatorIndex.Entry newsReturn = null)
     {
         // During matches the page-top score already owns h1. The generic
         // navigation panel must not introduce a second primary heading (seen
@@ -217,6 +217,13 @@ internal static class HtmlRenderer
         // only exit is the Alt+[ history-back chord. fmback() posts the same /history?dir=back.
         if (showBack)
             sb.Append("<p><button type=\"button\" data-dialog-close onclick=\"fmback()\">Back</button></p>");
+
+        if (newsReturn != null)
+        {
+            sb.Append("<p><button type=\"button\" id=\"fm-news-return\" onclick=\"FM.navigator.goEl(this)\"");
+            NavigatorBoxRenderer.AppendAddress(sb, newsReturn, false);
+            sb.Append(">Return to ").Append(ServerText.EscapeText(newsReturn.Label)).Append("</button></p>");
+        }
 
         // A native loading layer can legitimately precede its bound progress
         // message. Its heading already identifies the wait; an empty frame is
@@ -443,7 +450,7 @@ internal static class HtmlRenderer
     private static void RenderSyntheticTable(StringBuilder sb, ScreenWalker.SyntheticTableItem item)
     {
         if(item.Provisional)sb.Append(ProvisionalComment);
-        AppendStringGrid(sb, item.Headers, item.Rows, item.RowHeader, item.RowActions);
+        AppendStringGrid(sb, item.Headers, item.Rows, item.RowHeader, item.RowActions, item.DescribeRowActions);
     }
 
     // A table of already-cleaned strings: column headers, then the naming cell of each row as its
@@ -452,7 +459,7 @@ internal static class HtmlRenderer
     // which is the label column in a label/value consolidation. A row with an action renders its
     // naming cell as a button driving that control, labelled by the cell's own text.
     private static void AppendStringGrid(StringBuilder sb, string[] headers, List<List<string>> rows,
-        int rowHeader = 0, List<IAccessibleElement> rowActions = null)
+        int rowHeader = 0, List<IAccessibleElement> rowActions = null, bool describeActions = false)
     {
         sb.Append("<table><thead><tr>");
         foreach (var h in headers)
@@ -473,6 +480,8 @@ internal static class HtmlRenderer
                     string id = disabled ? LiveValues.AllocateId(ServerHandles.KeyFor(action))
                         : ServerHandles.Register(new ServerHandles.StopHandle { El = action }, action);
                     sb.Append("<button type=\"button\" id=\"").Append(id).Append('"');
+                    if (describeActions)
+                        sb.Append(" aria-label=\"").Append(ServerText.Escape(string.Join(", ", row))).Append('"');
                     if (disabled) sb.Append(" disabled");
                     else sb.Append(" onclick=\"act('").Append(id).Append("')\"");
                     AppendContextMenuAttr(sb, action.HasContextMenu);
@@ -925,7 +934,10 @@ internal static class HtmlRenderer
                     if (moveSource != null) key += "|" + moveSource.Identity;
                     string roleId = ServerHandles.RegisterKey(new PitchActionHandle { Adapter = tp, Action = PitchAction.Role, Source = moveSource }, key + "#role");
                     string piId = ServerHandles.RegisterKey(new PitchActionHandle { Adapter = tp, Action = PitchAction.Instructions, Source = moveSource }, key + "#pi");
-                    string moveId = moveSource == null ? "" : ServerHandles.RegisterKey(moveSource, key + "#move|" + moveSource.Identity);
+                    // Role and instructions can still verify the player on a
+                    // combined pitch. Moving requires an explicit phase.
+                    string moveId = moveSource?.Possession != null
+                        ? ServerHandles.RegisterKey(moveSource, key + "#move|" + moveSource.Identity) : "";
                     sb.Append(" data-role=\"").Append(roleId).Append("\" data-pi=\"").Append(piId)
                       .Append("\" data-move=\"").Append(moveId).Append('"');
                     label = DisplayText.Of(tp);
@@ -1328,8 +1340,10 @@ internal static class HtmlRenderer
 
         string tid = LiveValues.AllocateId(ServerHandles.IdentityPath(item.List) + "#attrtable");
         sb.Append("<table id=\"").Append(tid).Append("\"><thead><tr>")
-          .Append("<th scope=\"col\" aria-sort=\"none\"><button type=\"button\" onclick=\"fmattrs('")
-          .Append(tid).Append("')\">Stat</button></th>");
+          .Append("<th scope=\"col\" aria-sort=\"none\"><button type=\"button\"");
+        if (item.Group != null)
+            sb.Append(" aria-label=\"Stat, ").Append(ServerText.Escape(item.Group)).Append('"');
+        sb.Append(" onclick=\"fmattrs('").Append(tid).Append("')\">Stat</button></th>");
         if (showChangeColumn) sb.Append("<th scope=\"col\">Change this month</th>");
         sb.Append("</tr></thead><tbody>");
         for (int i = 0; i < item.Rows.Count; i++)
@@ -1910,6 +1924,17 @@ internal static class HtmlRenderer
             sb.Append(" data-fm-conversation-answer");
         if (el is Adapters.ButtonAdapter dutyAction && IsResponsibilityFooter(dutyAction.BackingElement))
             sb.Append(" data-fm-responsibility-footer");
+        if (el is Adapters.ButtonAdapter nameOptions && IsNameStepControl(nameOptions.BackingElement, "show-more-button"))
+            sb.Append(" data-fm-name-options");
+        if (el is Adapters.ButtonAdapter article && ElementBridge.IsInPanel(article.BackingElement, "FMpediaSectionScreen"))
+        {
+            var button = article.BackingElement;
+            if (button.name == "previous_section_button")
+                sb.Append(" data-fm-article-back");
+            else if (button.name == "buttons-button-navigation-default"
+                && ScreenWalker.FindDescendantNamed(button, "section_name_text") != null)
+                sb.Append(" data-fm-article-link");
+        }
         if (el is Adapters.ButtonAdapter historyButton
             && historyButton.BackingElement.name is "BackButton" or "ForwardButton"
             && ElementBridge.IsInPanel(historyButton.BackingElement, "OverviewTitleBar"))
@@ -1918,7 +1943,7 @@ internal static class HtmlRenderer
             { "BackButton" => "back", "ForwardButton" => "forward", _ => null };
             if (direction != null) sb.Append(" data-fm-history=\"").Append(direction).Append('"');
         }
-        if (!disabled && (el is FilterPopupSurface.CloseAdapter
+        if (!disabled && (el is FilterPopupSurface.CloseAdapter or SoundCuesSurface.CloseAdapter
             || el is Adapters.ButtonAdapter close
             && Adapters.NativeButtonCommand.IsCloseControl(close.BackingElement)))
             sb.Append(" data-dialog-close");
@@ -1947,6 +1972,16 @@ internal static class HtmlRenderer
         if (el is Adapters.MenuDataEntryAdapter menuEntry && menuEntry.IsMenuDismiss)
             sb.Append(" data-fm-menu-first");
         sb.Append(">").Append(ServerText.Escape(text)).Append("</button>");
+    }
+
+    private static bool IsNameStepControl(VisualElement element, string component)
+    {
+        // The two branches of NameStep share a native frame. The button
+        // disappears when the optional fields become visible.
+        return (element?.parent?.name == component || element?.parent?.parent?.name == component)
+            && ElementBridge.IsInPanel(element, "NameStep")
+            && (ElementBridge.IsInPanel(element, "ManagerPersonaDetailsScreenContainer")
+                || ElementBridge.IsInPanel(element, "ManagerPersonaDetailsScreen_EditMode"));
     }
 
     private static bool IsResponsibilityFooter(VisualElement element)
@@ -2010,6 +2045,31 @@ internal static class HtmlRenderer
         foreach (var part in state.Split(','))
             if (part.Trim() == token) return true;
         return false;
+    }
+
+    // All three departments reuse the same menu captions. Reference the
+    // actual rendered heading so its live staff count stays current too.
+    private static string StaffDepartmentDescription(VisualElement menu)
+    {
+        if (menu.name != "dropdown-base-regular-leading-icon-trailing-icon-label"
+            && (!string.IsNullOrEmpty(menu.name) || !ElementBridge.IsInPanel(menu, "PlaceAdvertAction"))) return "";
+        if (!ElementBridge.IsInPanel(menu, "LargeResBoardActions")
+            || !ElementBridge.IsInPanel(menu, "ClubAllStaffTool")) return "";
+        var department = ElementBridge.FindAncestorByTypeName(menu, "BindableVariableSizedGridElement");
+        var headerName = department?.name switch
+        {
+            "ClubCoachingStaff" => "CoachingStaffHeader",
+            "ClubRecruitmentStaff" => "RecruitmentStaffHeader",
+            "ClubMedicalStaff" => "MedicalStaffHeader",
+            _ => null,
+        };
+        if (headerName == null) return "";
+        var headers = NativeTreeQuery.All<VisualElement>(department, headerName);
+        if (headers.Count != 1 || !ElementBridge.IsVisibleInHierarchy(headers[0])) return "";
+        var captions = NativeTreeQuery.All<SI.Bindable.SIText>(headers[0], "text");
+        if (captions.Count != 1 || !ElementBridge.IsVisibleInHierarchy(captions[0])) return "";
+        var id = LiveValues.RenderedHeadingId(captions[0]);
+        return id == null ? "" : $" aria-describedby=\"{id}\"";
     }
 
     // labelOverride supplies an accessible name for a control the game renders icon-only (so the
@@ -2160,9 +2220,12 @@ internal static class HtmlRenderer
                     sb.Append(" aria-label=\"").Append(ServerText.EscapeText(fieldLabel)).Append("\"");
                 if (tf != null && ShuffleDraftSurface.IsRequiredClubField(tf.BackingElement))
                     sb.Append(" aria-required=\"true\"");
+                if (tf != null && IsNameStepControl(tf.BackingElement, "middle-name-template"))
+                    sb.Append(" data-fm-middle-name");
                 if (password)
                 {
-                    sb.Append(" autocomplete=\"off\"");
+                    sb.Append(" autocomplete=\"off\" data-fm-command-context=\"")
+                      .Append(ServerHandles.StopHandle.ProtectedFieldContext(tf)).Append('"');
                     if (!string.IsNullOrEmpty(tf.GetCurrentText()))
                     {
                         bool portuguese = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage)
@@ -2184,9 +2247,11 @@ internal static class HtmlRenderer
                 string label = ServerText.Label(el);
                 string id = ServerHandles.Register(new ServerHandles.StopHandle { El = el }, el);
                 LiveValues.Track(id,el);
+                long stateReadAt = NativeValueRevision.Next();
                 var (val, low, high, step) = ServerText.SliderRange(el);
                 sb.Append("<p><label>").Append(ServerText.EscapeText(label))
                   .Append(" <input type=\"range\" id=\"").Append(id)
+                  .Append("\" data-fm-value-at=\"").Append(stateReadAt)
                   .Append("\" min=\"").Append(ServerText.Num(low))
                   .Append("\" max=\"").Append(ServerText.Num(high))
                   .Append("\" step=\"").Append(step > 0 ? ServerText.Num(step) : "any")
@@ -2262,6 +2327,7 @@ internal static class HtmlRenderer
                 // does), else the live value; it is set once here and never mutated by browsing,
                 // so the announced value can never go stale mid-session.
                 string ddName = labelOverride ?? ServerText.RenameOr(el, null) ?? label;
+                var description = StaffDepartmentDescription(((Adapters.DropdownAdapter)el).BackingElement);
                 // A disabled (greyed-out) dropdown must not be openable: drop data-dd and the action
                 // handle and emit the native disabled attribute, so the screen reader announces it as
                 // unavailable and the client never tries to open the game popup (which would NRE on a
@@ -2271,7 +2337,8 @@ internal static class HtmlRenderer
                     string did = LiveValues.RegisterReadOnly(el);
                     sb.Append("<p><select id=\"").Append(did)
                       .Append("\" data-fm-value-at=\"").Append(stateReadAt)
-                      .Append("\" disabled aria-label=\"").Append(ServerText.EscapeText(ddName)).Append("\"><option selected>")
+                      .Append("\" disabled").Append(description)
+                      .Append(" aria-label=\"").Append(ServerText.EscapeText(ddName)).Append("\"><option selected>")
                       .Append(ServerText.EscapeText(state))
                       .Append("</option></select></p>");
                     break;
@@ -2285,6 +2352,7 @@ internal static class HtmlRenderer
                 sb.Append("<p><select id=\"").Append(id)
                   .Append("\" data-fm-value-at=\"").Append(stateReadAt).Append("\" data-dd=\"1\"");
                 if (((Adapters.DropdownAdapter)el).IsCardOptions) sb.Append(" data-card-options=\"1\"");
+                sb.Append(description);
                 sb.Append(" aria-label=\"").Append(ServerText.EscapeText(ddName)).Append("\"><option selected>")
                   .Append(ServerText.EscapeText(state))
                   .Append("</option></select></p>");
@@ -2377,6 +2445,7 @@ internal static class HtmlRenderer
 
             case "progress bar":
             {
+                long stateReadAt = NativeValueRevision.Next();
                 string label = ServerText.Label(el);
                 string state = ServerText.State(el);
                 string id = LiveValues.RegisterReadOnly(el);
@@ -2384,7 +2453,8 @@ internal static class HtmlRenderer
                 // contents. Retain the original markup/value contract and give
                 // it the same native field caption the adapter already reads.
                 string caption = ServerText.Clean(ServerText.RenameOr(el, label));
-                sb.Append("<p><span id=\"").Append(id).Append("\" role=\"progressbar\" aria-label=\"")
+                sb.Append("<p><span id=\"").Append(id).Append("\" role=\"progressbar\" data-fm-value-at=\"")
+                  .Append(stateReadAt).Append("\" aria-label=\"")
                   .Append(ServerText.EscapeText(string.IsNullOrWhiteSpace(caption) ? "Progress" : caption))
                   .Append("\" aria-valuetext=\"")
                   .Append(ServerText.EscapeText(state)).Append("\">")
@@ -2426,7 +2496,7 @@ internal static class HtmlRenderer
     private static void RenderScoreboard(StringBuilder sb, ScreenWalker.ScoreboardItem item)
     {
         if (_suppressWalkedScoreboard) return;
-        sb.Append("<p id=\"fmscore\">");
+        sb.Append("<p id=\"fmscore\" data-fm-value-at=\"").Append(item.ReadAt).Append("\">");
         if (!string.IsNullOrEmpty(item.Line)) sb.Append(ServerText.EscapeText(item.Line));
         sb.Append("</p>");
     }
@@ -2536,7 +2606,8 @@ internal static class HtmlRenderer
         else if (item.Grid != null)
         {
             if(item.Grid.Provisional)sb.Append(ProvisionalComment);
-            AppendStringGrid(sb, item.Grid.Headers, item.Grid.Rows, item.Grid.RowHeader, item.Grid.RowActions);
+            AppendStringGrid(sb, item.Grid.Headers, item.Grid.Rows, item.Grid.RowHeader, item.Grid.RowActions,
+                item.Grid.DescribeRowActions);
         }
         else if (item.Lines.Count > 0)
         {
@@ -2880,26 +2951,36 @@ internal static class HtmlRenderer
 
         DescribeInjurySummary(t);
         string tablePath = ServerHandles.IdentityPath(t.Table);
+        string tableId = tablePath == null ? null : LiveValues.AllocateId(tablePath + "|pager-table");
         // Above and below: a player who has read to the end of a hundred rows must not have to
         // travel back up to turn the page, and one arriving at the table must not have to travel
         // down to discover it has more than one. Each copy registers its own ids — a DOM id must be
         // unique — so the two are separate controls driving the same page change.
-        sb.Append(BuildPager(t, tablePath, "t"));
+        sb.Append(BuildPager(tablePath, t.Page, t.PageCount, "t", tableId));
         AppendSelectionButtons(sb, t, tablePath);
         var sections = FixtureScheduleSections.Build(t);
         if (sections == null)
-            RenderTableGrid(sb, t, tablePath);
+            RenderTableGrid(sb, t, tablePath, tableId, scheduleId:
+                Adapters.CalendarFixturePresentation.IsTable(t.Table) ? tableId : null);
         else
+        {
+            // A schedule can split into several tables. Anchor the first
+            // group only, keeping the shared page's DOM id unique.
+            string firstId = tableId;
             foreach (var section in sections)
-                RenderTableGrid(sb, t, tablePath, section);
+            {
+                RenderTableGrid(sb, t, tablePath, firstId, section, tableId);
+                firstId = null;
+            }
+        }
 
         // Only a page the loader could not finish reaches here: "there are more rows" is the pager's
         // job, and saying "truncated" about an ordinary next page would report a defect where there
         // is none. An incomplete page IS a gap in what the player can read, so it still says so.
         if (t.Truncated)
             sb.Append("<p>").Append(ServerText.Escape(Speech.Degrade.Unreadable))
-              .Append(" all of this page, showing ").Append(t.Rows.Count).Append(" rows.</p>");
-        sb.Append(BuildPager(t, tablePath, "b"));
+              .Append(" all of this page, showing ").Append(t.Rows.Count(row => row != null)).Append(" rows.</p>");
+        sb.Append(BuildPager(tablePath, t.Page, t.PageCount, "b", tableId));
     }
 
     // The injury summary has no visible column titles. Its last two cells
@@ -2914,7 +2995,7 @@ internal static class HtmlRenderer
             if (!IsBlankHeader(header.Text) || header.HeaderButton != null) return;
         foreach (var row in table.Rows)
         {
-            if (row.Cells.Count != 3 || row.Cells[0].Elements.Count != 1
+            if (row == null || row.Cells.Count != 3 || row.Cells[0].Elements.Count != 1
                 || !row.Cells[0].Elements[0].CanActivate || row.Cells[1].Elements.Count != 1
                 || row.Cells[2].Elements.Count != 1 || row.Cells[1].Elements[0].CanActivate
                 || row.Cells[2].Elements[0].CanActivate) return;
@@ -2930,8 +3011,8 @@ internal static class HtmlRenderer
         table.DisplayOrder = new[] { 0, 1 };
     }
 
-    private static void RenderTableGrid(StringBuilder sb, ScreenWalker.TableItem t, string tablePath,
-        FixtureScheduleSections.Section section = null)
+    private static void RenderTableGrid(StringBuilder sb, ScreenWalker.TableItem t, string tablePath, string tableId,
+        FixtureScheduleSections.Section section = null, string scheduleId = null)
     {
         var rows = section?.Rows ?? t.Rows;
         string headerPath = tablePath;
@@ -2940,11 +3021,13 @@ internal static class HtmlRenderer
             headerPath += "|" + section.Key;
             var heading = LiveValues.AllocateId(headerPath + "|heading");
             sb.Append("<h3 id=\"").Append(heading).Append("\">").Append(ServerText.EscapeText(section.Title))
-              .Append("</h3><table aria-labelledby=\"").Append(heading).Append("\">");
+              .Append("</h3>");
+            StartTable(sb, tableId, scheduleId);
+            sb.Append(" aria-labelledby=\"").Append(heading).Append("\">");
         }
         else
         {
-            sb.Append("<table");
+            StartTable(sb, tableId, scheduleId);
             if ((t.Caption ?? ShuffleDraftSurface.GroupTableName(t.Table)) is { } groupName)
                 sb.Append(" aria-label=\"").Append(ServerText.Escape(groupName)).Append("\"");
             sb.Append('>');
@@ -2981,6 +3064,8 @@ internal static class HtmlRenderer
             // An order may be SHORTER than the header list (a gutter column left out), so it — not
             // the header count — decides how many columns render.
             int headerSlots = order != null ? order.Length : t.Headers.Count;
+            string group = t.Caption != null && ElementBridge.IsInPanel(t.Table, "frames-transfer-budget-graphs")
+                ? t.Caption : null;
             for (int i = 0; i < headerSlots; i++)
             {
                 int hc = order != null ? order[i] : i;
@@ -2991,7 +3076,7 @@ internal static class HtmlRenderer
                 // column is a real data column, not the selection column.
                 if (hc == selCol && IsBlankHeader(h.Text))
                     h.Text = "Selection";
-                RenderHeader(sb, h, headerPath, hc);
+                RenderHeader(sb, h, headerPath, hc, group);
             }
             sb.Append("</tr></thead>");
         }
@@ -3008,6 +3093,10 @@ internal static class HtmlRenderer
             }
             string rowLabel = RowLabel(row);
             string rowIdentity = isGrid ? RowIdentity(row) : null;
+            // Multiple recommendations can concern the same player. Their
+            // reason cells distinguish the otherwise identical actions.
+            string reasonId = row.HasAdviceReason && (order == null || Array.IndexOf(order, 1) >= 0)
+                ? LiveValues.AllocateId(tablePath + "|advice-reason:" + row.DataIndex) : null;
             sb.Append("<tr>");
             // A reordered row iterates every header slot (padding a short, still-streaming row with
             // empty cells so the permuted grid stays aligned) plus any extra cells past the header
@@ -3032,8 +3121,11 @@ internal static class HtmlRenderer
                 string header = c < t.Headers.Count && !IsBlankHeader(t.Headers[c].Text)
                     ? t.Headers[c].Text : "";
                 string toggleLabel = isGrid ? JoinNonEmpty(rowIdentity, header) : rowLabel;
-                sb.Append("<td>");
-                RenderCell(sb, t.Table, tablePath, row.DataIndex, c, row, row.Cells[c], toggleLabel, header);
+                sb.Append("<td");
+                if (c == 1 && reasonId != null) sb.Append(" id=\"").Append(reasonId).Append('"');
+                sb.Append('>');
+                RenderCell(sb, t.Table, tablePath, row.DataIndex, c, row, row.Cells[c], toggleLabel, header,
+                    descriptionId: c == 2 ? reasonId : null);
                 sb.Append("</td>");
             }
             sb.Append("</tr>");
@@ -3074,35 +3166,45 @@ internal static class HtmlRenderer
     // selected, and the refresh that follows every activation re-reads the checkboxes live.
     private static void AppendSelectionButtons(StringBuilder sb, ScreenWalker.TableItem t, string tablePath)
     {
-        if (!t.MultiSelect || tablePath == null) return;
+        // The game can keep Many mode while an enclosing SIEnabled
+        // disables the entire roster, e.g. before the first team talk.
+        if (!t.MultiSelect || tablePath == null || !t.Table.enabledInHierarchy) return;
         string allId = ServerHandles.RegisterKey(
             new ServerHandles.TableSelectionHandle { Table = t.Table, Clear = false }, tablePath + "|selall");
         string clearId = ServerHandles.RegisterKey(
             new ServerHandles.TableSelectionHandle { Table = t.Table, Clear = true }, tablePath + "|selclear");
         sb.Append("<p><button type=\"button\" id=\"").Append(allId)
           .Append("\" onclick=\"act('").Append(allId).Append("')\">Select all</button> ");
-        if (t.PageCount > 1)
+        if (t.PageCount > 1 && !t.Truncated && t.Rows.Count > 0 && t.Rows.All(row => row != null))
         {
-            string pageId = ServerHandles.RegisterKey(
-                new ServerHandles.TableSelectionHandle { Table = t.Table, PageTablePath = tablePath },
-                tablePath + "|selpage");
+            var selection = new ServerHandles.TableSelectionHandle
+            {
+                Table = t.Table, PageTablePath = tablePath, Page = t.Page,
+                PageCount = t.PageCount, VisibleRows = t.Rows.Count
+            };
+            string pageId = ServerHandles.RegisterKey(selection, tablePath + "|selpage");
             sb.Append("<button type=\"button\" id=\"").Append(pageId)
+              .Append("\" data-fm-command-context=\"").Append(selection.ClientContext)
               .Append("\" onclick=\"act('").Append(pageId).Append("')\">Select all on page</button> ");
         }
         sb.Append("<button type=\"button\" id=\"").Append(clearId)
           .Append("\" onclick=\"act('").Append(clearId).Append("')\">Clear selection</button></p>");
     }
 
+    private static void StartTable(StringBuilder sb, string tableId, string scheduleId = null)
+    {
+        sb.Append("<table");
+        if (tableId != null) sb.Append(" id=\"").Append(tableId).Append('"');
+        if (scheduleId != null) sb.Append(" data-fm-schedule=\"").Append(scheduleId).Append('"');
+    }
+
     // The page controls for a table that has more than one page, or nothing at all. slot ("t"/"b")
     // separates the copy above the table from the copy below in the id pool. The buttons carry a
     // step, not a destination, so pressing one twice in a row moves two pages instead of repeating
     // the first (see TablePageHandle); the load clamps again against the live row count.
-    private static string BuildPager(ScreenWalker.TableItem t, string tablePath, string slot)
-        => BuildPager(tablePath, t.Page, t.PageCount, slot);
-
     // Shared by every paged surface (streamed tables, the consolidated fixtures tables): the page
     // is stored and stepped by path alone, so nothing here needs the item it came from.
-    private static string BuildPager(string tablePath, int page, int pageCount, string slot)
+    private static string BuildPager(string tablePath, int page, int pageCount, string slot, string tableId)
     {
         if (pageCount <= 1 || tablePath == null) return "";
         string prevId = ServerHandles.RegisterKey(
@@ -3111,7 +3213,7 @@ internal static class HtmlRenderer
         string nextId = ServerHandles.RegisterKey(
             new ServerHandles.TablePageHandle { TablePath = tablePath, Delta = 1, PageCount = pageCount },
             tablePath + "|pagenext" + slot);
-        return TablePagerHtml.Build(prevId, nextId, page, pageCount);
+        return TablePagerHtml.Build(prevId, nextId, page, pageCount, tableId);
     }
 
     // The column-summary block as a table transposed from the game's layout: the game draws two
@@ -3225,7 +3327,7 @@ internal static class HtmlRenderer
     // A column header. A header with a sort button becomes an activatable button so Enter dispatches
     // the game's own sort (universal: any column can be tried, the game decides whether it reorders);
     // aria-sort carries the real state and nothing more. A non-button header is plain text.
-    internal static void RenderHeader(StringBuilder sb, Contexts.TableHeader h, string tablePath, int index)
+    internal static void RenderHeader(StringBuilder sb, Contexts.TableHeader h, string tablePath, int index, string group = null)
     {
         var headerAdapter = h.HeaderButton == null ? null : new ColumnHeaderAdapter(h.HeaderButton);
         bool actionable = headerAdapter != null && (headerAdapter.HasPrimaryClick || h.HasContextMenu);
@@ -3245,6 +3347,8 @@ internal static class HtmlRenderer
               .Append("\" onclick=\"").Append(headerAdapter.HasPrimaryClick ? "act('" : "FM.contextmenu.open('")
               .Append(id).Append("')\"");
             if (ServerText.IsDisabled(headerAdapter)) sb.Append(" disabled");
+            if (group != null && !IsBlankHeader(h.Text))
+                sb.Append(" aria-label=\"").Append(ServerText.Escape(h.Text + ", " + group)).Append('"');
             if (described)
                 sb.Append(" aria-description=\"").Append(ServerText.Escape(h.Description)).Append('"');
             // The game's per-column options menu (insert / remove / replace column, view management),
@@ -3330,7 +3434,7 @@ internal static class HtmlRenderer
         }, key);
     }
 
-    internal static void RenderCell(StringBuilder sb, VisualElement table, string tablePath, int dataIndex, int col, Contexts.TableRow row, Contexts.TableCell cell, string rowLabel, string header, int firstElement = 0)
+    internal static void RenderCell(StringBuilder sb, VisualElement table, string tablePath, int dataIndex, int col, Contexts.TableRow row, Contexts.TableCell cell, string rowLabel, string header, int firstElement = 0, string descriptionId = null)
     {
         if (cell.StatusFlagsUnreadable || cell.StatusFlags != null)
         {
@@ -3340,6 +3444,7 @@ internal static class HtmlRenderer
 
         // Screen-reader table navigation enters at the first control. In a tactics name cell,
         // read the swap control first while keeping each handle keyed to its native stop index.
+        string description = descriptionId == null ? "" : $" aria-describedby=\"{descriptionId}\"";
         bool swapFirst = firstElement == 0 && cell.PlayerSwapFirst && cell.Elements.Count == 2;
         for (int position = firstElement; position < cell.Elements.Count; position++)
         {
@@ -3375,6 +3480,11 @@ internal static class HtmlRenderer
                     // row and column headers, which beats reciting another cell's value.
                     ddLabel = header;
                 }
+                if (cell.ControlSubject != null)
+                {
+                    if (cell.PhaseSlot && ddLabel != header) ddLabel = JoinNonEmpty(header, ddLabel);
+                    ddLabel = JoinNonEmpty(ddLabel, cell.ControlSubject);
+                }
                 // The squad-number editor has one identical Nº field per
                 // player. Use the same native name cell as row selection.
                 if (!string.IsNullOrEmpty(row.SelectionLabel) && ElementBridge.IsInPanel(table, "SquadNumbersTool"))
@@ -3390,7 +3500,7 @@ internal static class HtmlRenderer
                 // openable select would announce an operability the game does not offer.
                 if (elem.IsDisabled)
                 {
-                    sb.Append("<select disabled").Append(AriaLabelAttr(ddLabel))
+                    sb.Append("<select disabled").Append(description).Append(AriaLabelAttr(ddLabel))
                       .Append("><option selected>").Append(ServerText.EscapeText(ddValue))
                       .Append("</option></select>");
                 }
@@ -3402,7 +3512,7 @@ internal static class HtmlRenderer
                     sb.Append("<select id=\"").Append(id)
                       .Append("\" data-dd=\"1\"");
                     if (matchSwap) sb.Append(" data-fm-player-change=\"1\"");
-                    sb.Append(AriaLabelAttr(ddLabel)).Append("><option selected>")
+                    sb.Append(description).Append(AriaLabelAttr(ddLabel)).Append("><option selected>")
                       .Append(ServerText.EscapeText(ddValue))
                       .Append("</option></select>");
                 }
@@ -3454,7 +3564,7 @@ internal static class HtmlRenderer
                 //
                 // The commit is "select option N", not "flip whatever is there", so a repeated or
                 // replayed commit lands on the option the player named rather than toggling past it.
-                string segLabel = string.IsNullOrEmpty(header) ? elem.Text : header;
+                string segLabel = JoinNonEmpty(string.IsNullOrEmpty(header) ? elem.Text : header, cell.ControlSubject);
                 string segCurrent = elem.SegmentIndex >= 0 && elem.SegmentIndex < elem.SegmentOptions.Length
                     ? elem.SegmentOptions[elem.SegmentIndex]
                     : Speech.Degrade.Value("segmented cell: no active option");
@@ -3502,7 +3612,7 @@ internal static class HtmlRenderer
             {
                 if (elem.IsDisabled)
                 {
-                    sb.Append("<button type=\"button\" disabled");
+                    sb.Append("<button type=\"button\" disabled").Append(description);
                     AppendContextMenuAttr(sb, elem.HasContextMenu);
                     sb.Append('>').Append(ServerText.EscapeText(elem.Text)).Append("</button>");
                     continue;
@@ -3510,6 +3620,7 @@ internal static class HtmlRenderer
                 string id = RegisterCellHandle(table, tablePath, dataIndex, col, e, row.NativeIdentity);
                 sb.Append("<button type=\"button\" id=\"").Append(id)
                   .Append("\" onclick=\"act('").Append(id).Append("')\"");
+                sb.Append(description);
                 AppendContextMenuAttr(sb, elem.HasContextMenu);
                 sb.Append(">").Append(ServerText.EscapeText(elem.Text)).Append("</button>");
             }
@@ -3716,26 +3827,30 @@ internal static class HtmlRenderer
 
         // A long round (a cup's 290 ties) is paged like the streamed tables, with the controls
         // either side of the table so the player reaches them without crossing the rows.
-        sb.Append(BuildPager(f.Path, f.Page, f.PageCount, "t"));
+        string tableId = f.Path == null ? null : LiveValues.AllocateId(f.Path + "|pager-table");
+        sb.Append(BuildPager(f.Path, f.Page, f.PageCount, "t", tableId));
 
         // Columns that no row in this table populates are dropped whole, so a table variant with
         // less data (a stage bracket: no scorers, no status, no per-match controls) doesn't drag
         // empty cells past the screen reader. A row missing a populated column's value still gets
         // an empty cell, keeping the grid rectangular.
-        bool hasOptions = false, hasScorers = false, hasStatus = false;
+        bool hasOptions = false, hasScorers = false, hasStatus = false, hasShootout = false;
         foreach (var m in f.Matches)
         {
             if (m.Options != null && m.Options.Count > 0) hasOptions = true;
             if ((m.HomeScorers != null && m.HomeScorers.Count > 0)
                 || (m.AwayScorers != null && m.AwayScorers.Count > 0)) hasScorers = true;
             if (!string.IsNullOrEmpty(m.Status)) hasStatus = true;
+            if (m.HomeAttempts.Count > 0 || m.AwayAttempts.Count > 0) hasShootout = true;
         }
 
-        sb.Append("<table><thead><tr>")
+        StartTable(sb, tableId);
+        sb.Append("><thead><tr>")
           .Append("<th scope=\"col\">Home</th>")
           .Append("<th scope=\"col\">Score</th>")
           .Append("<th scope=\"col\">Away</th>");
         if (hasScorers) sb.Append("<th scope=\"col\">Scorers</th>");
+        if (hasShootout) sb.Append("<th scope=\"col\">Penalty shootout</th>");
         if (hasOptions) sb.Append("<th scope=\"col\">Options</th>");
         // Status (FT / live minute / kickoff time) is the last column: it's supplementary to the
         // result for finished matches, so the player reads Home/Score/Away/Scorers first.
@@ -3752,6 +3867,13 @@ internal static class HtmlRenderer
             sb.Append("</td>");
             sb.Append("<td>"); RenderTeamCellWithExtras(sb, m.AwayTeam, m.AwayTeamExtra, m.AwayPosition); sb.Append("</td>");
             if (hasScorers) { sb.Append("<td>"); RenderScorers(sb, m); sb.Append("</td>"); }
+            if (hasShootout)
+            {
+                sb.Append("<td>");
+                RenderAttempts(sb, m.HomeTeam, m.HomeAttempts);
+                RenderAttempts(sb, m.AwayTeam, m.AwayAttempts);
+                sb.Append("</td>");
+            }
             if (hasOptions)
             {
                 sb.Append("<td>");
@@ -3766,7 +3888,7 @@ internal static class HtmlRenderer
         }
 
         sb.Append("</tbody></table>");
-        sb.Append(BuildPager(f.Path, f.Page, f.PageCount, "b"));
+        sb.Append(BuildPager(f.Path, f.Page, f.PageCount, "b", tableId));
     }
 
     // The Add/Remove Leagues grid as one semantic table: a fixed column layout (Nation, Mode, the
@@ -3803,18 +3925,18 @@ internal static class HtmlRenderer
             sb.Append("<td>").Append(ServerText.EscapeText(r.Mode ?? "")).Append("</td>");
 
             sb.Append("<td>");
-            RenderLeagueDropdown(sb, t.List, listPath, r.DataIndex, "men-rule", r.MenRule ?? "", r.MenRuleEnabled);
+            RenderLeagueDropdown(sb, t.List, listPath, r, "men-rule", r.MenRule ?? "", r.MenRuleEnabled);
             if (!string.IsNullOrEmpty(r.MenCount)) sb.Append(' ').Append(ServerText.EscapeText(r.MenCount));
             sb.Append("</td>");
 
             sb.Append("<td>");
-            if (r.MenSetting) RenderLeagueDropdown(sb, t.List, listPath, r.DataIndex, "men-setting", r.MenSettingValue ?? "Men's setting", r.MenSettingEnabled);
+            if (r.MenSetting) RenderLeagueDropdown(sb, t.List, listPath, r, "men-setting", r.MenSettingValue ?? "Men's setting", r.MenSettingEnabled);
             sb.Append("</td>");
 
             sb.Append("<td>");
             if (r.WomenRule != null)
             {
-                RenderLeagueDropdown(sb, t.List, listPath, r.DataIndex, "women-rule", r.WomenRule, r.WomenRuleEnabled);
+                RenderLeagueDropdown(sb, t.List, listPath, r, "women-rule", r.WomenRule, r.WomenRuleEnabled);
                 if (!string.IsNullOrEmpty(r.WomenCount)) sb.Append(' ').Append(ServerText.EscapeText(r.WomenCount));
             }
             else
@@ -3825,17 +3947,21 @@ internal static class HtmlRenderer
             sb.Append("</td>");
 
             sb.Append("<td>");
-            if (r.WomenSetting) RenderLeagueDropdown(sb, t.List, listPath, r.DataIndex, "women-setting", r.WomenSettingValue ?? "Women's setting", r.WomenSettingEnabled);
+            if (r.WomenSetting) RenderLeagueDropdown(sb, t.List, listPath, r, "women-setting", r.WomenSettingValue ?? "Women's setting", r.WomenSettingEnabled);
             sb.Append("</td>");
 
             sb.Append("<td>");
             if (r.HasDelete)
             {
-                string id = ServerHandles.RegisterKey(
-                    new ServerHandles.LeagueRowHandle { List = t.List, Row = r.DataIndex, ColumnKey = "remove" },
-                    listPath + "@" + r.DataIndex + "#remove");
-                sb.Append("<button type=\"button\" id=\"").Append(id)
-                  .Append("\" onclick=\"act('").Append(id).Append("')\">Remove</button>");
+                if (string.IsNullOrWhiteSpace(r.Nation))
+                    sb.Append("<button type=\"button\" disabled>Remove</button>");
+                else
+                {
+                    string id = RegisterLeagueHandle(t.List, listPath, r, "remove", out var context);
+                    sb.Append("<button type=\"button\" id=\"").Append(id)
+                      .Append("\" data-fm-command-context=\"").Append(context)
+                      .Append("\" onclick=\"act('").Append(id).Append("')\">Remove</button>");
+                }
             }
             sb.Append("</td>");
 
@@ -3843,7 +3969,7 @@ internal static class HtmlRenderer
         }
         sb.Append("</tbody></table>");
         if (t.Truncated)
-            sb.Append("<p>Table truncated to the first ").Append(t.Rows.Count).Append(" nations.</p>");
+            sb.Append("<p>Nation list incomplete. Showing ").Append(t.Rows.Count(row => row != null)).Append(" nations.</p>");
     }
 
     // The Player Search condition list as one semantic table: Enabled | If/And | Condition |
@@ -3949,7 +4075,7 @@ internal static class HtmlRenderer
         }
         sb.Append("</tbody></table>");
         if (t.Truncated)
-            sb.Append("<p>Table truncated to the first ").Append(t.Rows.Count).Append(" conditions.</p>");
+            sb.Append("<p>Condition list incomplete. Showing ").Append(t.Rows.Count(row => row != null)).Append(" conditions.</p>");
     }
 
     // One element of a condition row's Value cell: a dropdown (and a combobox, which opens its
@@ -4043,20 +4169,32 @@ internal static class HtmlRenderer
     // data index (LeagueRowHandle re-realises the recycled row). The current value is the accessible
     // name (the rule text, or the "…setting" label for the icon-only setting picker); options stream
     // in on open from /dropdown/open.
-    private static void RenderLeagueDropdown(StringBuilder sb, VisualElement list, string listPath, int dataIndex, string key, string label, bool enabled)
+    private static string RegisterLeagueHandle(VisualElement list, string listPath, Contexts.LeagueTableContext.Row row,
+        string key, out string context)
+    {
+        string idKey = listPath + "@" + row.DataIndex + "#" + key;
+        context = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(idKey + "|" + row.Nation)));
+        return ServerHandles.RegisterKey(new ServerHandles.LeagueRowHandle
+        {
+            List = list, Row = row.DataIndex, ColumnKey = key, Nation = row.Nation, ClientContext = context,
+        }, idKey);
+    }
+
+    private static void RenderLeagueDropdown(StringBuilder sb, VisualElement list, string listPath,
+        Contexts.LeagueTableContext.Row row, string key, string label, bool enabled)
     {
         // Greyed out in-game: no handle, no data-dd, the native disabled attribute, so the open is
         // never attempted on a control the game would refuse.
-        if (!enabled)
+        if (!enabled || string.IsNullOrWhiteSpace(row.Nation))
         {
             sb.Append("<select disabled aria-label=\"")
               .Append(ServerText.EscapeText(label)).Append("\"><option selected></option></select>");
             return;
         }
-        string id = ServerHandles.RegisterKey(
-            new ServerHandles.LeagueRowHandle { List = list, Row = dataIndex, ColumnKey = key },
-            listPath + "@" + dataIndex + "#" + key);
-        sb.Append("<select id=\"").Append(id).Append("\" data-dd=\"1\" aria-label=\"")
+        string id = RegisterLeagueHandle(list, listPath, row, key, out var context);
+        sb.Append("<select id=\"").Append(id).Append("\" data-fm-command-context=\"").Append(context)
+          .Append("\" data-dd=\"1\" aria-label=\"")
           .Append(ServerText.EscapeText(label)).Append("\"><option selected></option></select>");
     }
 
@@ -4112,10 +4250,10 @@ internal static class HtmlRenderer
 
         if (f.LoadFailed)
             sb.Append("<p>").Append(ServerText.Escape(Degrade.Unreadable)).Append(" fixture list</p>");
-        // The schedule is read whole, so this is not a page boundary — it fires only when the read
-        // ran out of budget, which means fixtures really are missing from both tables above.
+        // The schedule is read whole. A truncated read means fixtures are
+        // missing from the combined tables, including a recycled row.
         if (f.Truncated)
-            sb.Append("<p>Fixture list incomplete: only the first ")
+            sb.Append("<p>Fixture list incomplete: only ")
               .Append(played.Count + upcoming.Count).Append(" fixtures could be read.</p>");
     }
 
@@ -4413,6 +4551,19 @@ internal static class HtmlRenderer
     // The combined goalscorers cell, each scoring side prefixed by its team name so the column reads
     // unambiguously when jumped to directly: "Scotland: Ryan Christie 28', John McGinn 48'". Empty
     // (the screen reader skips it) when neither side has a listed scorer.
+    private static void RenderAttempts(StringBuilder sb, IAccessibleElement team,
+        List<(string Name, bool Scored)> attempts)
+    {
+        if (attempts.Count == 0) return;
+        var name = team == null ? Degrade.Unreadable : DisplayText.Of(team);
+        sb.Append("<p>").Append(ServerText.EscapeText(name)).Append(", ")
+            .Append(attempts.Count(a => a.Scored)).Append(" of ").Append(attempts.Count).Append("</p><ol>");
+        foreach (var attempt in attempts)
+            sb.Append("<li>").Append(ServerText.EscapeText(attempt.Name))
+                .Append(attempt.Scored ? ", scored" : ", missed").Append("</li>");
+        sb.Append("</ol>");
+    }
+
     private static void RenderScorers(StringBuilder sb, ScreenWalker.MatchRow m)
     {
         var parts = new List<string>(2);

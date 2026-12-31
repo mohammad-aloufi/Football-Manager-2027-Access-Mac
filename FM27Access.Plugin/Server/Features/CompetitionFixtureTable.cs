@@ -6,7 +6,9 @@ namespace FM27Access.Plugin.Server;
 /// <summary>The competition fixture list's full-size match rows and their side-specific events.</summary>
 internal static class CompetitionFixtureTable
 {
-    internal const string ListName = "FixturesObjectList";
+    internal static bool IsFixtureList(VisualElement element)
+        => element.name == "FixturesObjectList"
+            || element.name == "SingleGroupFixtures" && element.parent?.name == "SingleGroup";
     internal const string PendingIdentity = "fixture-pending";
 
     private sealed record Fixture(
@@ -30,7 +32,7 @@ internal static class CompetitionFixtureTable
     private static ScreenWalker.NativeFormTableItem Build(VisualElement host,
         Func<VisualElement, List<ScreenWalker.RenderItem>> walk)
     {
-        var roots = ReadWindow(host, requireComplete: false);
+        var roots = ListWindowSurface.ReadBindingWindow(host, requireComplete: false);
         if (roots == null || roots.Count == 0) return null;
         var fixtures = new List<Fixture>(roots.Count);
         foreach (var root in roots)
@@ -116,7 +118,7 @@ internal static class CompetitionFixtureTable
                 && !ElementBridge.IsVisible(wrapper.hierarchy[0])) continue;
             var list = SingleDescendant(wrapper, child => child.GetIl2CppType().Name == "StreamedObjectList", 3);
             if (list == null) return null;
-            var roots = ReadWindow(list, requireComplete: true);
+            var roots = ListWindowSurface.ReadBindingWindow(list, requireComplete: true);
             if (roots == null) return null;
             if (roots.Count == 0) continue;
 
@@ -156,12 +158,79 @@ internal static class CompetitionFixtureTable
         VisualElement row = null;
         for (var ancestor = element; ancestor != null; ancestor = ancestor.parent)
         {
-            if (ancestor.name == ListName && row != null && ElementBridge.IsInPanel(ancestor, "CompetitionFixturesTool"))
+            if (IsFixtureList(ancestor) && row != null && ElementBridge.IsInPanel(ancestor, "CompetitionFixturesTool"))
                 return BindingRecords.ReferenceIdentity(ReadReference(row)) ?? PendingIdentity;
             if (ancestor.parent?.name == "View" && ancestor.TryCast<SI.Bindable.BindingRoot>() != null)
                 row = ancestor;
         }
         return null;
+    }
+
+    // Latest Scores can keep the just-finished round's rows when the
+    // date picker moves. Compare the selected GameDate with the actual
+    // fixture references before attributing the results to that date.
+    internal static string LatestScoresDateNote(VisualElement list, int count)
+    {
+        if (!ElementBridge.IsInPanel(list, "LatestScoresCard")) return null;
+        try
+        {
+            var card = ScreenWalker.FindAncestorNamed(list, "BindingExpect_LatestScoresCardBodyFixtures");
+            var picker = NativeTreeQuery.All<SI.Bindable.SIDropdown>(card)
+                .SingleOrDefault(d => d.SelectionValueBinding == "selected_date_dvp" && ElementBridge.IsVisibleInHierarchy(d));
+            if (picker == null) return null;
+            var selected = BindingRecords.RecordOf(picker.SelectedValue);
+            if (selected == null) return null;
+            var value = BindingRecords.ReadField(selected, "PropertyValue")?.Get();
+            if (value?.GetIl2CppType().FullName != "FM.GamePlugin.GameDate") return null;
+            var date = value.Unbox<FM.GamePlugin.GameDate>();
+            var groups = ListWindowSurface.ReadBindingWindow(list, requireComplete: true);
+            if (groups?.Count != 1) return null;
+            var tile = ScreenWalker.FindDescendantNamed(groups[0], "TileBindingExpect");
+            var nested = tile == null ? null : SingleDescendant(tile, child => child.GetIl2CppType().Name == "StreamedObjectList", 1);
+            if (nested == null) return null;
+            var roots = ListWindowSurface.ReadBindingWindow(nested, requireComplete: true);
+            if (roots == null || roots.Count != count) return null;
+            var registry = SI.Bindable.Reference.Core.PropertyIdentifierSet.Instance;
+            int? common = null;
+            foreach (var root in roots)
+            {
+                var reference = ReadReference(root);
+                if (reference?.m_id == null) return null;
+                int? packed = null;
+                for (int i = 0; i < reference.m_id.Count; i++)
+                {
+                    var pair = reference.m_id[i];
+                    if (!registry.HasID(pair.ID) || registry.GetInfo(pair.ID).Name != "FixtureDate") continue;
+                    if (packed.HasValue || pair.Value <= 0) return null;
+                    packed = pair.Value;
+                }
+                if (!packed.HasValue || common.HasValue && common != packed) return null;
+                common = packed;
+            }
+            if (common == null || date.m_packedDate == common.Value) return null;
+            // A picker value may include a time within the day. Resolve the
+            // round's own date and compare calendar days, not packed times.
+            var owner = ScreenWalker.FindAncestorNamed(list, "ElementBindingRoot");
+            var context = owner == null ? null : BindingRecords.NodeOf(owner);
+            var latest = context == null ? null : BindingRecords.FindNode(context, "FixturesLatestResultsDate", 9);
+            var dateNode = latest?.Parent?.Parent == null ? null : BindingRecords.FindNode(latest.Parent.Parent, "Date", 0);
+            var actualDate = dateNode == null ? null : BindingRecords.ValueOf(dateNode)?.Get();
+            if (actualDate?.GetIl2CppType().FullName != "FM.GamePlugin.GameDate") return null;
+            var round = actualDate.Unbox<FM.GamePlugin.GameDate>();
+            if (round.m_packedDate != common.Value) return null;
+            var day = FM.GamePlugin.GameDate.ToDateTime(round).Date;
+            if (day.Ticks == FM.GamePlugin.GameDate.ToDateTime(date).Date.Ticks) return null;
+            string actual = day.ToString("yyyy-MM-dd");
+            bool portuguese = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage)
+                .StartsWith("pt", StringComparison.Ordinal);
+            return portuguese ? $"Os jogos exibidos são de {actual}. A data selecionada é diferente."
+                : $"The fixtures shown are for {actual}. The selected date differs.";
+        }
+        catch (Exception ex)
+        {
+            Degrade.Note($"latest scores date: {ex.Message}");
+            return null;
+        }
     }
 
     private static FM.UI.FixtureReference ReadReference(VisualElement root)
@@ -200,24 +269,6 @@ internal static class CompetitionFixtureTable
         var nation = BindingRecords.FindNode(source, "Nation", 0);
         var reference = nation == null ? null : BindingRecords.ValueOf(nation)?.Get()?.TryCast<FM.UI.NationReference>();
         return reference == null ? null : (open.m_asset.AssetGUID, reference.CombinedIndexAndType);
-    }
-
-    private static List<VisualElement> ReadWindow(VisualElement host, bool requireComplete)
-    {
-        var scroll = ListWindowSurface.FindScrollView(host);
-        var list = scroll?.parent?.TryCast<SI.UI.VirtualisedList>();
-        if (list == null) return null;
-        int total = ListWindowSurface.ReadItemCount(list);
-        var view = list.ActiveView;
-        int realised = Math.Min(view.End, total) - view.Start;
-        if (total < 0 || realised < 0 || realised > StreamedTableLoader.PageRows
-            || requireComplete && realised != total) return null;
-        var content = scroll.contentContainer;
-        var rows = content == null ? null : Named(content, "View");
-        if (rows == null) return realised == 0 ? new List<VisualElement>() : null;
-        var roots = Children(rows);
-        return roots.Count == realised && roots.All(root => root.TryCast<SI.Bindable.BindingRoot>() != null)
-            ? roots : null;
     }
 
     private static List<VisualElement> Children(VisualElement element)

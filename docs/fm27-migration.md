@@ -1,3 +1,388 @@
+## Additional native stability hour
+
+### Opposing history commands
+
+When a confirmed Back or Forward is awaiting its own body, a new
+opposite command may use the observed adjacent index. Require the
+same originating history key, an acknowledged prior command, one
+body visit, the expected index and an unchanged screen-event revision
+with a matching current native owner. Preserve the ordinary rejection
+of unrelated transitions, timeout and cancellation by newer input.
+
+### Biography name fields
+
+The NameStep show-more-button is replaced by optional-fields on
+the same biography page. Mark the native opener and the actual
+middle-name-template input. Move focus only when the activated
+opener disappeared and the replacement is unique and focusable.
+The existing action ownership and keyboard cancellation rules apply.
+
+## Portal card customization
+
+The swap dropdown belongs to a stable Portal slot. Its teardown
+replaces the select before the new card arrives. Keep the acknowledged
+choice and focus the rebuilt card selector only if the original still
+owned focus at acknowledgement. The same-screen morph then reads the
+native card content and its current title.
+
+## Related FMPedia articles
+
+The section toolbar's previous button changes the article without moving
+the menu history. Keep its original command. Restore only the unique
+native related link matching the previous article title, while the same
+history position and section still own the return. Another user choice
+cancels the pending focus.
+
+## Controller settings and gameplay preferences
+
+The selectedKey fields in the controller preferences display an image
+on the closed face. Each actual popup option owns its image under
+BindingRoot. Use the visible sprite and retain the native default
+marker. A missing icon keeps the row pending. A selection readback
+requires the native selected and bound keys to agree. For continuation
+and landing-page settings, qualify the field with the visible heading
+of its own block.
+
+## Hall of Fame rankings
+
+The ranktable in HallOfFameCard uses the default disclosure column.
+Take the rank and name from the same row, including managers without
+a profile link. Selection stays on the native list and its honours
+table remains independent.
+
+## Career league settings
+
+The in-career NationsTable has three columns and two settings per row.
+Use the nation link from the same realized row for the dropdowns and
+removal command. Preserve the native availability and the separate
+restriction text. The initial game setup uses its own form table.
+
+## Match detail selectors
+
+The trailing label on MatchDetailLevel is a value. For the two bulk
+bindings, rule groups and individual competitions, read the field
+through the existing row-label resolver. Use the corrected caption
+of the all-competitions action when its own native label is duplicated.
+Keep the current choice and ordinal, including rows without a link.
+
+## Return from a world news article
+
+The native history can hold NewsAroundTheWorldSite followed by
+ExternalNewsDynamicCard while the actual foreground is PortalScreen.
+Only in this state, after native replay has finished, offer the unique
+enabled current tree entry for that history panel. The user invokes
+ordinary native navigation. The original history position and story
+focus were verified. Direct closing requires no extra action.
+
+## Native bookmark filters
+
+The bookmark popup's FiltersDropdown clears SelectedIndex after an
+actual choice. Resolve the position from the current RowData records.
+The selected PropertyValue and the ticked write-back record must agree
+on the category ID and DisplayValue. All has native ID -1. Require an
+unambiguous match in the current menu and the normal caption check.
+The native event runs only once.
+
+## Preferred staff roles
+
+The two-column role tables in NonPlayerReport already pair the native
+job title with its gauge. Use that complete cell text for the adjacent
+single-selection control. Match the native role table, column IDs and
+panel to retain other selectors' names and commands.
+
+## Mentoring relationship diagrams
+
+The FM27 portrait, flag and name controls extend past the eight-level
+diagram boundary. Inspect their descendants to verify the entire branch.
+Reject any deeper player or arrow and any unverified branch beyond the
+second bound. The two original endpoint IDs still have to agree with
+the actual player slots. Keep the native graph key when the matrix
+cannot be verified.
+
+## Competition selections
+
+Use the preview's team column, the award's season and winner, and
+the ranking's competition and nation only on the matching native
+column layouts. An award edition binds its winners inside a list. The
+first winner's person and team references plus the native edition
+distinguish repeat winners. Check the complete native winner count and
+retain the existing realization and identity checks when a row has
+scrolled out of the visible window.
+
+## Site fixture headers
+
+The national team header uses TodaysFixturesList with a competition
+caption, date and two nation links. The competition header uses the
+list under LatestFixtureCount with the full match link, two header
+fields and two team branches. Walk the original parts in a table only
+when the entire realized binding window has the expected structure.
+The existing fallback handles a partial window or a different template.
+Name the scroll buttons from their actual shared list and scroll event.
+The history controls, linked teams and match reports keep their original
+commands.
+
+## View menu cursor
+
+On the native selectedView and worldSelection controls, visiting a
+folder can move SelectedIndex without changing the face. For the closed
+view, use the complete live choice records and match the visible caption
+to a unique leaf. The view records carry RowData.DisplayValue and the
+world records carry DisplayValue directly. A missing or ambiguous closed
+match omits the position. Both the Companion and the navigation cursor
+use the complete popup labels to recover the same leaf on reopening.
+Partial lists and unmatched or ambiguous captions retain the native
+popup cursor. No index, selection or native binding is written.
+
+## Row disclosure labels
+
+Single-selection tables preserve the native radio group and current
+selection. The realized row's column IDs distinguish player and staff
+links from adjacent status icons. The job market uses the club and manager.
+The staff vacancy list pairs the club with its advertised job. TransferRoom
+adds the visible position and role for each phase, omitting empty dashes.
+For formation analysis the formation text identifies the row. An existing
+explicit selector label takes precedence. The same name is available to
+the selection confirmation after its record check.
+
+## Nested match settings and cup incident lists
+
+The dialog stack retains the immediate parent's action across a brief
+return to the underlying match. Accept the original parent only within
+the existing 2.5 second window, on the same underlying screen, and until
+new input. The ordinary direct return remains available.
+
+The cup results tile shows timed goals beside untimed penalty icons.
+Classify only explicit scored and missed attempts and retain the game's
+order for each side. Use the same incident grid for IsMatch and IsFixture
+in MatchEventsCard. The minute is the visible action and the complete
+row supplies its accessible name in both the report and the expanded card.
+
+## EFL entrance and sound cues
+
+The TeamLineupPanel entrance uses a pitch and a separate eleven-player
+list. Require a complete visible roster and a unique match for each shirt
+number within the same team animation. Read the named captain marker and
+group the original text stops beside the position. Keep the club action and
+decline the consolidation on a partial or ambiguous roster.
+
+The sound cues page has its own overlay identity on the existing dialog
+stack. The Close action participates in Escape handling. The preferences
+card remains the parent and receives its original focus on either return.
+
+## Cup draws and prize-money cards
+
+The FixturesDrawn list beneath DrawnStageSetter uses the existing tie
+template. Read the competition and result from that row. The financial
+card's frames-transfer-budget-graphs wrapper owns the four charts and
+both breakdowns. Use the native text from each graph's own frame, including
+the nested OveralBalanceFrame. The original table caption and column
+action paths now carry their finance group.
+
+## Post-match interview and player report
+
+On the player report reached from PostMatchTunnelInterviewPanel, check
+the preceding native history entry and availability of Back. Use the
+existing history action when the native close and usable Back controls
+are absent. The mounted primary toolbar and secondary tab list can be
+hidden by their ancestry. Ignore those hidden trees while retaining the
+screen navigator and the visible controls.
+
+The attribute group's own heading is the first child beside the divider
+and list. Include it in the sort button's name. The column text, ordering
+and original client action remain available.
+
+## Latest results after a match
+
+The LatestScoresCard selector binds current_display_option to the Basic
+and Detailed branches. The popup and closed switch can have different
+translations. Require the selected index, both numeric values, the one
+visible branch and an unambiguous option from the current opening.
+
+For a complete single group, compare the date picker with the native
+round date only when every fixture reference agrees with the round.
+Compare the calendar day after the native GameDate conversion. The
+picker can carry time information. The date warning leaves the original
+fixtures and navigation controls available.
+
+## EFL interval and expanded events
+
+The EFLShared clock appears in ContinuePanel's absolute match period and
+TeamTalkHeaderPanel. Require the native team pair and use the existing
+scoreboard item. The expanded MatchEventsCard uses the same two incident
+slots as the report, under BindingExpect_MatchEventBlock_4x8. Require a
+complete binding window and one row per native item. The minute remains
+the action and its accessible name includes the complete row. The native
+club links remain separate.
+
+The full Momentum header has two Score fields. When both are readable
+and differ from the engine's live match state, announce the difference
+before the native header. The chart continues to use its own observations.
+
+## Expanded match charts and opposition instructions
+
+The live xGStoryCard and MatchMomentumCard place the legend after the
+chart in the datavalid branch. Use the native team names, the chart
+bindings and the displayed score and xG totals. Restrict live momentum
+to the periods drawn by the widget. The Data Hub and compact tiles keep
+their own legend layouts.
+
+MatchOppositionInstructionsTool has a player grid and a separate position
+grid. Use the name or position cell from the same row for the dropdowns
+and segmented control. Keep the original native values and indices.
+
+## Set pieces and match penalties
+
+The FMSetPiecesPitchWidget binds each visible marker to a Player with
+Name and SquadNumber. Name is a slot code. Match the displayed shirt
+number to that same record before grouping the markers. Keep the actual
+visible count, including the defensive goalkeeper.
+
+MatchPenaltiesTool uses a three-column penalty order table with no
+separate drag gutter. Reuse the taker action and focus logic with its
+own native heading and no global panel action interception. When the
+last player leaves the order, return to the newly available selector
+in the same roster. InMatchplayertable and TeamTalkPanel read each
+selector before bulk selection. Use native range selection for one
+block and verified individual additions across gaps.
+
+## Match player identity
+
+BindingRoot_SquadOverviewPlayerBlock can own playerInfo or the earlier
+playerinfo branch. Use its Person reference for both command ownership
+and post-selection readback. Preserve the existing rejection when the
+slot or target cannot be verified. The same branch supplies the
+condition owner and collapsed squad name. MatchTactics shares the
+pre-match native column IDs and display order.
+
+## Match-day cup navigation
+
+LiveTableCard uses cup-round with the same MainPart and Versus branches
+as the competition phase card. Name the native score controls from the
+two club links, preserving the disabled reports. CompetitionFixturesTool
+can open beside OverviewHeader with no navigation bar. When native history
+can go back and the panel has no close command, provide the ordinary
+history Back control on that panel.
+
+## Team talk selection and loading lists
+
+A Many table can be disabled by an ancestor. Check enabledInHierarchy
+both when presenting the bulk buttons and when dispatching. TeamTalkPanel
+can retain disabled substitutes after the roster becomes active. Read the
+current row selectors in the same dispatch as the range command.
+Missing selectors or incomplete bindings leave selection unchanged.
+A positive list count with an
+empty realised window reports the count without a reversed range.
+
+## Team News lineups
+
+TeamNewsPanel uses HomeStarters, AwayStarters, HomeSubs and AwaySubs.
+Read the complete binding window using the same helper as competition
+fixtures. Match the person_name and person_number fields within each
+row regardless of their display order. The starting list's direct
+Player.IsCaptain visibility binding identifies the captain. Preserve the
+existing team headings and the normal walker for incomplete lists.
+
+## Pre-match team selection
+
+FullScreenTeamSelection uses overview-position, picked-position or
+the adjacent ip-position and oop-position columns. Use the unique name
+column to move the player beside those slots in the displayed grid.
+Preserve native column indices for sorting and row commands. The same
+row's selection label distinguishes players in a single-phase menu.
+The dual view uses the player's name and each native phase heading.
+Keep the game value and the normal dropdown lifecycle.
+
+## Cup fixtures and phase cards
+
+The single-group results view uses SingleGroupFixtures under SingleGroup.
+Its realised rows share the full fixture layout and reference checks of
+FixturesObjectList. Match options remain native. On the separate 0_CupTies
+card, read both teams from the same binding row's MainPart. The competition
+badge belongs to the HomeTeam or AwayTean branch. The original Versus
+button supplies the score or separator. Keep the native fallback when
+the visible captions or row structure are ambiguous.
+
+## Unread return and suggested lineups
+
+On the current Messages report the pressed Unread button can already
+have removed the read row. Use the existing focus restoration and
+authoritative body read when its identity has disappeared. The older
+filter behavior retains its own reactivation path.
+
+The suggested lineup's Players frame contains a conditional
+SuggestedSubVisible branch and the CurrentPlayerRemapper. Split these
+into separate columns when all rows match this structure. Keep the
+ordinary walker for the position, selection, player links and reason.
+
+## Advice actions
+
+The streamed advice tables under ActionsList have subject, reason and
+action columns. Each recommendation's action buttons and dropdown
+reference the rendered reason cell in the same row. A player or team
+can have multiple suggestions. Preserve the existing command names
+and the native acknowledgement and menu paths.
+
+## Player roles and match shot maps
+
+The player report's RoleTable exposes selection, star-rating and
+role-name in that order. The disclosure radio uses the plain role text
+from its own row. Ratings can coincide across roles.
+
+The OnThePitchShotMapGraphCard uses the existing indexed shot layout
+with paired attempts and xG. Its left and right columns reverse the
+close and corner order compared with the goal analysis layout. Resolve
+the location from each cell's goalsnumber mapping and the surrounding
+named components. The far zone nests its remapper inside the row and
+retains the native own-half note. Keep the shared positional fallback
+when the zone labels cannot all be resolved.
+
+## Portal messages return
+
+The native Messages ribbon can open the full inbox from the Portal and
+display a message in that new panel. Follow only this transition under
+the same career shell. Use the opened pane's message identity and the
+destination owner for the existing return path. An intermediate inbox
+may arrive first. Explicit user navigation cancels the pending return.
+
+## Active empty player form
+
+The native `NoMatches` branch can contain a single dash for an actual
+player. Include its own column caption before that value. Preserve the
+original button, and continue reading any populated rating series in
+recent-first order.
+
+## Individual Training tab focus
+
+The Detailed and Summary views can replace the native tab bar within the
+same screen. When the original control disappears, restore focus only to
+the selected tab at the same position in a unique matching group under
+the original section. The replacement uses its own native handle. Preserve
+later keyboard choices and the ordinary heading fallback for ambiguity.
+
+## Staff department menus
+
+The `ClubAllStaffTool` overview has repeated board request and advert
+captions in each department. The large layout has a named request dropdown
+and an unnamed dropdown inside `PlaceAdvertAction`. Resolve the visible
+header in the same native grid and reference its existing live heading with
+`aria-describedby`. The menu keeps its native name, command and availability.
+
+## Agent offers and calendar results
+
+The `RecruitmentAgentOffersCard` discard event sends `player.Person`.
+Match the nearest player row's `Player.Person` reference to the embedded
+`UIRecord` under that card's player-name template. The club has its own
+primary text and the agent narrative can link several people. Use the
+matched reference for the command key and validate it again at activation.
+The four value captions under `FullScreenItem` are ordinary text on this
+list. The shared title predicate continues to recognize the enclosing cards.
+
+On Steam 27314995 the streamed calendar can report zero pending cells
+while the result style still belongs to the previous row. Require agreement
+on the native row, record and result across distinct frames within the same
+page harvest. Keep the localized native outcome and original score, including
+shootouts. The existing loading budget bounds the wait for unstable rows.
+
 ## Career labels and analysis cards
 
 Read the localized dynamiccardtitle from GenericDynamicCard. The same

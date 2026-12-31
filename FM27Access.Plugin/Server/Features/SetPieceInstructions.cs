@@ -35,6 +35,35 @@ internal static class SetPieceInstructions
     private const string ChipSlotText = "tk-txt";
     private const string ChipInstructionText = "buttons-button-base-default-text";
 
+    internal static ScreenWalker.NativeFormTableItem ReadPitchPlayers(VisualElement pitch,
+        Func<VisualElement, List<ScreenWalker.RenderItem>> walk)
+    {
+        var markers = NativeTreeQuery.All<VisualElement>(pitch, "SetPiecesPlayer")
+            .Where(ElementBridge.IsVisibleInHierarchy).ToList();
+        if (markers.Count == 0 || markers.Count > 11) return null;
+        var rows = new List<List<List<ScreenWalker.RenderItem>>>();
+        var slots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var marker in markers)
+        {
+            var root = ElementBridge.FindAncestorByTypeName(marker, "BindingRoot");
+            var node = root == null ? null : BindingRecords.NodeOf(root);
+            var player = node == null ? null : BindingRecords.FindNode(node, "Player", 0);
+            if (player == null) return null;
+            var name = BindingRecords.FindNode(player, "Name", 0);
+            var shirt = BindingRecords.FindNode(player, "SquadNumber", 0);
+            if (name == null || shirt == null) return null;
+            var slot = BindingRecords.TextOf(BindingRecords.ValueOf(name));
+            var number = BindingRecords.NumberOf(BindingRecords.ValueOf(shirt));
+            var labels = NativeTreeQuery.All<SIText>(marker).Where(ElementBridge.IsVisibleInHierarchy).ToList();
+            if (string.IsNullOrWhiteSpace(slot) || !slots.Add(slot) || labels.Count != 1
+                || !int.TryParse(labels[0].text, out var displayed) || number != displayed) return null;
+            var value = walk(labels[0]);
+            if (value.Count != 1) return null;
+            rows.Add(new() { new() { new ScreenWalker.NoteItem { Text = slot.ToUpperInvariant() } }, value });
+        }
+        return new() { Headers = new[] { "Slot", "Number" }, Rows = rows };
+    }
+
     internal static bool HasPendingOption(IAccessibleElement radio)
     {
         if (radio is not PluginAdapterBase source) return false;
@@ -213,9 +242,9 @@ internal static class SetPieceInstructions
 
     internal readonly struct MoveResult
     {
-        public readonly bool Ok;
+        public readonly bool Dispatched;
         public readonly string Message;
-        public MoveResult(bool ok, string message) { Ok = ok; Message = message; }
+        public MoveResult(bool dispatched, string message) { Dispatched = dispatched; Message = message; }
     }
 
     private static readonly System.Reflection.BindingFlags AllInstance =
@@ -225,6 +254,7 @@ internal static class SetPieceInstructions
     internal static MoveResult TryMove(VisualElement chipEl, Category dest, string slot)
     {
         DragAndDropSubsystem subsystem = null;
+        bool dispatched = false;
         try
         {
             var src = chipEl.Cast<FMDraggableObject>();
@@ -251,13 +281,16 @@ internal static class SetPieceInstructions
                 return new MoveResult(false, $"The game refused moving {slot} to {dest.Name}.");
             }
 
-            subsystem.Drop(target.Cast<IDropTarget>());
+            var dropTarget = target.Cast<IDropTarget>();
+            dispatched = true;
+            subsystem.Drop(dropTarget);
             return new MoveResult(true, null);
         }
         catch (Exception e)
         {
             try { subsystem?.CancelDrag(); } catch { /* best-effort cleanup */ }
             Log.Error($"[SetPieceMove] {slot} -> {dest.Name} failed: {e}");
+            if (dispatched) return new MoveResult(true, null);
             return new MoveResult(false, "The move couldn't be completed.");
         }
     }
@@ -351,6 +384,13 @@ internal static class SetPieceInstructions
             HasFallback = hasFallback,
         });
         return true;
+    }
+
+    internal static bool ContainsSlot(Category category, string slot)
+    {
+        foreach (var chip in CollectChips(category.DropTarget))
+            if (SlotOf(chip) == slot) return true;
+        return false;
     }
 
     // The category's chips in document order: FMDraggableObject descendants holding a slot text.
@@ -567,6 +607,7 @@ internal sealed class SetPieceMoveHandle : ServerHandles.Handle
 
     public override string Activate()
     {
+        string requestedSlot = null;
         var (message, ok, before) = MainThreadDispatcher.Invoke(() =>
         {
             var categories = SetPieceInstructions.Categories(Chip);
@@ -587,12 +628,14 @@ internal sealed class SetPieceMoveHandle : ServerHandles.Handle
             // the moment the game applies the move. Read it before dispatching.
             string countBefore = ServerText.Clean(HeaderText(dest));
             var result = SetPieceInstructions.TryMove(Chip, dest, slot);
-            if (!result.Ok) return (result.Message, false, (string)null);
+            if (!result.Dispatched) return (result.Message, false, (string)null);
+            requestedSlot = slot;
             return ($"Moved {slot} to {dest.Name}", true, countBefore);
         });
         if (!ok) return message;
 
         long deadline = Environment.TickCount64 + ApplyBudgetMs;
+        bool interrupted = false;
         try
         {
             while (Environment.TickCount64 < deadline)
@@ -601,10 +644,21 @@ internal sealed class SetPieceMoveHandle : ServerHandles.Handle
                 {
                     // A recycled or closed category cannot confirm the move.
                     if (CategoryFrame.panel == null || !ElementBridge.IsVisibleInHierarchy(CategoryFrame)) return false;
-                    var categories = SetPieceInstructions.Categories(CategoryFrame);
-                    foreach (var cat in categories)
-                        if (cat.Frame.Pointer == CategoryFrame.Pointer)
-                            return ServerText.Clean(HeaderText(cat)) != before;
+                    try
+                    {
+                        var categories = SetPieceInstructions.Categories(CategoryFrame);
+                        foreach (var cat in categories)
+                            if (cat.Frame.Pointer == CategoryFrame.Pointer)
+                                return ServerText.Clean(HeaderText(cat)) != before
+                                    && SetPieceInstructions.ContainsSlot(cat, requestedSlot);
+                    }
+                    catch (Exception ex) when (ex is not ObjectDisposedException and not TimeoutException)
+                    {
+                        // The category can be rebinding after the drop. Retry
+                        // only its observation within the original budget.
+                        if (!interrupted) Log.Warn($"[SetPieceMove] Readback interrupted ({ex.GetType().Name}).");
+                        interrupted = true;
+                    }
                     return false;
                 });
                 if (applied) return message;

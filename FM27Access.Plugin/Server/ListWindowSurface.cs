@@ -41,6 +41,39 @@ internal static class ListWindowSurface
         // The list's own focus-source getter reads the same native item count.
         return FocusItemCount?.GetValue(list) is int count ? count : -1;
     }
+    // Read only the native rows realised in this dispatch. A complete
+    // roster or event list must account for the entire native collection.
+    internal static List<VisualElement> ReadBindingWindow(VisualElement host, bool requireComplete)
+    {
+        var scroll = FindScrollView(host);
+        var list = scroll?.parent?.TryCast<SI.UI.VirtualisedList>();
+        if (list == null) return null;
+        int total = ReadItemCount(list);
+        var view = list.ActiveView;
+        int realised = Math.Min(view.End, total) - view.Start;
+        if (total < 0 || realised < 0 || realised > StreamedTableLoader.PageRows
+            || requireComplete && realised != total) return null;
+        var content = scroll.contentContainer;
+        VisualElement rows = null;
+        for (int i = 0; content != null && i < content.hierarchy.childCount; i++)
+        {
+            var child = content.hierarchy[i];
+            if (child.name != "View" || !ElementBridge.IsVisible(child)) continue;
+            if (rows != null) return null;
+            rows = child;
+        }
+        if (rows == null) return realised == 0 ? new List<VisualElement>() : null;
+        var roots = new List<VisualElement>();
+        for (int i = 0; i < rows.hierarchy.childCount; i++)
+        {
+            var child = rows.hierarchy[i];
+            if (!ElementBridge.IsVisible(child)) continue;
+            if (child.TryCast<SI.Bindable.BindingRoot>() == null) return null;
+            roots.Add(child);
+        }
+        return roots.Count == realised ? roots : null;
+    }
+
     /// <summary>
     /// Lists this size and under are expanded to full realisation automatically (one
     /// <c>SetView(0, total)</c> through the game's own controller — the same call paging makes,
@@ -167,7 +200,7 @@ internal static class ListWindowSurface
 
         // ActiveView is the realised range the walk below will render. 1-based for the player.
         if (!labels.OmitWindowMarker)
-            items.Add(new ScreenWalker.NoteItem { Text = $"Showing {labels.Noun} {start + 1} to {Math.Min(end, total)} of {total}" });
+            items.Add(new ScreenWalker.NoteItem { Text = WindowMarker(labels.Noun, start, end, total) });
         // A native overscan window can already include item0 while its viewport
         // is still scrolled. Later row-height binding then evicts that first
         // message again. Keep the original paging control until the viewport
@@ -222,9 +255,19 @@ internal static class ListWindowSurface
             if (start <= 0 && end >= total) continue;
 
             if (total <= TileExpandMaxItems) TryAutoExpand(list, total);
-            note ??= $"Showing rows {start + 1} to {Math.Min(end, total)} of {total}";
+            note ??= WindowMarker("rows", start, end, total);
         }
         return note;
+    }
+
+    private static string WindowMarker(string noun, int start, int end, int total)
+    {
+        // A newly populated list can expose its count before the first
+        // row is realised. The exclusive upper bound can still be zero.
+        int first = Math.Max(0, start);
+        int last = Math.Min(end, total);
+        return last <= first ? $"No {noun} shown, {total} in the list"
+            : $"Showing {noun} {first + 1} to {last} of {total}";
     }
 
     // A tile list is never more than a competition's clubs or fixtures; anything larger keeps its

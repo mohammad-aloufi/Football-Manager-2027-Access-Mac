@@ -26,11 +26,11 @@ public sealed class InstallationStateService
         string path = StatePath(root, "installation.json");
         if (!File.Exists(path)) return null;
         var receipt = Distribution.Read<InstallationReceipt>(path);
-        if (receipt.Schema != 1 || receipt.Files.Length == 0) throw new InvalidDataException("Invalid installation receipt.");
+        if (receipt.Schema != 1 || receipt.Files is not { Length: > 0 }) throw new InvalidDataException("Invalid installation receipt.");
         SemVersion.Parse(receipt.Version);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in receipt.Files)
-            if (!seen.Add(Distribution.Relative(f.Path)) || !Distribution.IsHash(f.Sha256) || (f.Kind == "mod" ? !Distribution.IsModPath(f.Path)
+            if (f is null || !seen.Add(Distribution.Relative(f.Path)) || !Distribution.IsHash(f.Sha256) || (f.Kind == "mod" ? !Distribution.IsModPath(f.Path)
                 : f.Kind != "loader" || !Distribution.IsLoaderPath(f.Path))) throw new InvalidDataException("Unsafe installation receipt.");
         return receipt;
     }
@@ -67,21 +67,37 @@ public sealed class BepInExService
             }
     }
     public static bool NeedsPreparation(string root) => !InteropGenerationState.IsCurrent(root);
+    internal static byte[] ProductionLoggingBytes(byte[] original)
+    {
+        // Decode and re-encode in the original format. Including the BOM in
+        // the text lets LoggingText preserve it without adding another one.
+        var bytes = original.AsSpan();
+        Encoding encoding = bytes.StartsWith(Encoding.UTF32.Preamble) ? new UTF32Encoding(false, false, true)
+            : bytes.StartsWith(new byte[] { 0, 0, 0xFE, 0xFF }) ? new UTF32Encoding(true, false, true)
+            : bytes.StartsWith(Encoding.Unicode.Preamble) ? new UnicodeEncoding(false, false, true)
+            : bytes.StartsWith(Encoding.BigEndianUnicode.Preamble) ? new UnicodeEncoding(true, false, true)
+            : new UTF8Encoding(false, true);
+        try { return encoding.GetBytes(LoggingText(encoding.GetString(original))); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Unreadable BepInEx configuration.", ex); }
+    }
+
     public static string LoggingText(string text)
     {
+        var prefix = text.StartsWith('\uFEFF') ? "\uFEFF" : "";
+        if (prefix.Length != 0) text = text[1..];
         foreach (var (section, key, value) in new[] { ("Logging.Console", "Enabled", "false"), ("Logging.Disk", "Enabled", "true"), ("Logging.Disk", "LogLevels", "Fatal, Error, Warning") })
         {
-            var sections = Regex.Matches(text, @"(?ms)^\[" + Regex.Escape(section) + @"\][^\r\n]*(?:\r?\n|$).*?(?=^\[|\z)");
+            var sections = Regex.Matches(text, @"(?ms)^[^\S\r\n]*\[" + Regex.Escape(section) + @"\][^\r\n]*(?:\r?\n|$).*?(?=^[^\S\r\n]*\[|\z)");
             if (sections.Count > 1) throw new InvalidDataException("Duplicate logging section.");
             if (sections.Count == 0) { text += $"\r\n[{section}]\r\n{key} = {value}\r\n"; continue; }
             var block = sections[0];
-            var keys = Regex.Matches(block.Value, "(?m)^" + Regex.Escape(key) + @"[^\S\r\n]*=[^\r\n]*");
+            var keys = Regex.Matches(block.Value, @"(?m)^([^\S\r\n]*)" + Regex.Escape(key) + @"[^\S\r\n]*=[^\r\n]*");
             if (keys.Count > 1) throw new InvalidDataException("Duplicate logging setting.");
             string updated = keys.Count == 0 ? block.Value.TrimEnd() + $"\r\n{key} = {value}\r\n"
-                : block.Value.Remove(keys[0].Index, keys[0].Length).Insert(keys[0].Index, $"{key} = {value}");
+                : block.Value.Remove(keys[0].Index, keys[0].Length).Insert(keys[0].Index, $"{keys[0].Groups[1].Value}{key} = {value}");
             text = text.Remove(block.Index, block.Length).Insert(block.Index, updated);
         }
-        return text;
+        return prefix + text;
     }
 }
 
@@ -111,31 +127,42 @@ public sealed class InstallationService
         var expected = manifest.Files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total = 0; int count = 0;
-        foreach (var entry in archive.Entries)
+        var created = new List<string>();
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (++count > 20000) throw new InvalidDataException("ZIP entry limit exceeded.");
-            if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || (entry.ExternalAttributes & 0x400) != 0)
-                throw new InvalidDataException("Linked ZIP entry rejected.");
-            if (entry.FullName.EndsWith('/')) { Distribution.Relative(entry.FullName.TrimEnd('/')); continue; }
-            Distribution.Relative(entry.FullName);
-            if (!seen.Add(entry.FullName) || !expected.TryGetValue(entry.FullName, out var file) || entry.Length != file.Size)
-                throw new InvalidDataException("Unlisted, duplicate or malformed ZIP entry.");
-            string target = Distribution.Target(destination, file.Path);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            await using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            await using (var input = entry.Open())
+            foreach (var entry in archive.Entries)
             {
-                byte[] buffer = new byte[81920]; long written = 0; int n;
-                while ((n = await input.ReadAsync(buffer, ct)) != 0)
-                { written += n; if (written > file.Size) throw new InvalidDataException("ZIP expanded size mismatch."); await output.WriteAsync(buffer.AsMemory(0, n), ct); }
-                if (written != file.Size) throw new InvalidDataException("Truncated ZIP entry.");
+                ct.ThrowIfCancellationRequested();
+                if (++count > 20000) throw new InvalidDataException("ZIP entry limit exceeded.");
+                if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || (entry.ExternalAttributes & 0x400) != 0)
+                    throw new InvalidDataException("Linked ZIP entry rejected.");
+                if (entry.FullName.EndsWith('/')) { Distribution.Relative(entry.FullName.TrimEnd('/')); continue; }
+                Distribution.Relative(entry.FullName);
+                if (!seen.Add(entry.FullName) || !expected.TryGetValue(entry.FullName, out var file) || entry.Length != file.Size)
+                    throw new InvalidDataException("Unlisted, duplicate or malformed ZIP entry.");
+                string target = Distribution.Target(destination, file.Path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                {
+                    created.Add(file.Path);
+                    await using var input = entry.Open();
+                    byte[] buffer = new byte[81920]; long written = 0; int n;
+                    while ((n = await input.ReadAsync(buffer, ct)) != 0)
+                    { written += n; if (written > file.Size) throw new InvalidDataException("ZIP expanded size mismatch."); await output.WriteAsync(buffer.AsMemory(0, n), ct); }
+                    if (written != file.Size) throw new InvalidDataException("Truncated ZIP entry.");
+                }
+                if (!Distribution.Hash(target).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Extracted file checksum mismatch.");
+                total += file.Size;
+                progress?.Report(new("extract", seen.Count, expected.Count, total, manifest.Files.Sum(f => f.Size)));
             }
-            if (!Distribution.Hash(target).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Extracted file checksum mismatch.");
-            total += file.Size;
-            progress?.Report(new("extract", seen.Count, expected.Count, total, manifest.Files.Sum(f => f.Size)));
+            ct.ThrowIfCancellationRequested();
+            if (seen.Count != expected.Count) throw new InvalidDataException("Incomplete ZIP.");
         }
-        if (seen.Count != expected.Count) throw new InvalidDataException("Incomplete ZIP.");
+        catch
+        {
+            foreach (string path in created) File.Delete(Distribution.Target(destination, path));
+            throw;
+        }
     }
 
     public Task InstallAsync(string root, string staged, DistributionManifest manifest, IProgress<OperationProgress>? progress, CancellationToken ct) => Task.Run(() =>
@@ -209,18 +236,19 @@ public sealed class InstallationService
         receiptFiles.AddRange(oldFiles.Values.Where(f => f.Kind == "loader" && !incoming.Contains(f.Path) && !retiredProxies.Contains(f.Path)));
         string config = Distribution.Target(root, "BepInEx/config/BepInEx.cfg");
         byte[] original = File.Exists(config) ? File.ReadAllBytes(config) : [];
+        byte[] production = BepInExService.ProductionLoggingBytes(original);
         string loggingState = InstallationStateService.StatePath(root, "logging.json");
-        var logReceipt = File.Exists(loggingState) ? Distribution.Read<LoggingReceipt>(loggingState)
+        var logReceipt = File.Exists(loggingState) ? ReadLoggingReceipt(loggingState)
             : new LoggingReceipt(File.Exists(config), original, "");
         if (File.Exists(loggingState) && (!File.Exists(config) || !Distribution.Hash(config).Equals(logReceipt.AppliedHash, StringComparison.OrdinalIgnoreCase)))
         {
             File.Copy(loggingState, InstallationStateService.StatePath(root, "logging-history-" + Guid.NewGuid().ToString("N") + ".json"), false);
             logReceipt = new(File.Exists(config), original, "");
         }
-        string configStage = Path.Combine(staged, "logging-production.cfg");
-        File.WriteAllText(configStage, BepInExService.LoggingText(Encoding.UTF8.GetString(original)), new UTF8Encoding(false));
-        operations.Add("BepInEx/config/BepInEx.cfg", configStage);
-        logReceipt = logReceipt with { AppliedHash = Distribution.Hash(configStage) };
+        using var configStage = new ScratchFile(staged);
+        configStage.Write(production);
+        operations.Add("BepInEx/config/BepInEx.cfg", configStage.Path);
+        logReceipt = logReceipt with { AppliedHash = Distribution.Hash(configStage.Path) };
         ct.ThrowIfCancellationRequested(); assertClosed(root);
         Transact(root, operations, () =>
         {
@@ -248,28 +276,65 @@ public sealed class InstallationService
         }
         string logging = InstallationStateService.StatePath(root, "logging.json");
         string config = Distribution.Target(root, "BepInEx/config/BepInEx.cfg");
-        string? configStage = null;
+        using var configStage = new ScratchFile(Path.GetDirectoryName(logging)!);
         if (File.Exists(logging))
         {
-            var log = Distribution.Read<LoggingReceipt>(logging);
+            var log = ReadLoggingReceipt(logging);
             if (File.Exists(config) && Distribution.Hash(config).Equals(log.AppliedHash, StringComparison.OrdinalIgnoreCase))
             {
-                if (log.Existed) { configStage = InstallationStateService.StatePath(root, "logging-restore.cfg"); File.WriteAllBytes(configStage, log.Original); }
-                changes.Add("BepInEx/config/BepInEx.cfg", configStage);
+                if (log.Existed) configStage.Write(log.Original);
+                changes.Add("BepInEx/config/BepInEx.cfg", log.Existed ? configStage.Path : null);
             }
         }
-        try
+        ct.ThrowIfCancellationRequested(); assertClosed(root);
+        Transact(root, changes, () =>
         {
-            ct.ThrowIfCancellationRequested(); assertClosed(root);
-            Transact(root, changes, () =>
-            {
-                File.Delete(InstallationStateService.StatePath(root, "installation.json"));
-                File.Delete(logging);
-            }, progress, ct);
-        }
-        finally { if (configStage is not null && File.Exists(configStage)) File.Delete(configStage); }
+            File.Delete(InstallationStateService.StatePath(root, "installation.json"));
+            File.Delete(logging);
+        }, progress, ct);
         // Deliberately retain the shared loader and generated files/configuration, even when installed by us.
     }, ct);
+
+    private static LoggingReceipt ReadLoggingReceipt(string path)
+    {
+        var receipt = Distribution.Read<LoggingReceipt>(path);
+        if (receipt.Original is null || (!receipt.Existed && receipt.Original.Length != 0)
+            || !Distribution.IsHash(receipt.AppliedHash))
+            throw new InvalidDataException("Invalid logging receipt. The existing configuration was preserved.");
+        return receipt;
+    }
+
+    private sealed class ScratchFile(string directory) : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(directory, ".fm27access-" + Guid.NewGuid().ToString("N") + ".tmp");
+        private bool created;
+
+        private FileStream Create()
+        {
+            var stream = new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            created = true;
+            return stream;
+        }
+
+        public void Write(byte[] bytes)
+        {
+            using var stream = Create();
+            stream.Write(bytes);
+        }
+
+        public void Restore(string backup, string target)
+        {
+            using (var input = File.OpenRead(backup))
+            using (var output = Create()) input.CopyTo(output);
+            File.Move(Path, target, true);
+            created = false;
+        }
+
+        public void Dispose()
+        {
+            if (created) File.Delete(Path);
+        }
+    }
 
     private static FileStream Lock(string root)
     {
@@ -325,7 +390,15 @@ public sealed class InstallationService
                     // Copy to a sibling and atomically replace; the journal is durable before any destination changes.
                     string temporary = Distribution.Target(root, pair.Key + ".fm27access-new");
                     if (File.Exists(temporary)) throw new IOException("Pending destination file preserved.");
-                    try { File.Copy(pair.Value, temporary, false); File.Move(temporary, target, true); }
+                    try
+                    {
+                        File.Copy(pair.Value, temporary, false);
+                        // Recovery recognizes only the journaled before and after bytes.
+                        // Reject a changed source before replacing the destination.
+                        if (Distribution.Hash(temporary) != entry.AfterHash)
+                            throw new InvalidDataException("Staging changed during installation.");
+                        File.Move(temporary, target, true);
+                    }
                     finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 }
                 i++; fault?.Invoke(i);
@@ -345,35 +418,45 @@ public sealed class InstallationService
         string path = InstallationStateService.StatePath(root, "journal.json");
         if (!File.Exists(path)) return;
         var journal = Distribution.Read<TransactionJournal>(path);
-        if (journal.Schema != 1 || journal.Phase is not ("preparing" or "applying" or "committed")) throw new InvalidDataException("Unknown recovery journal.");
+        if (journal.Schema != 1 || journal.Phase is not ("preparing" or "applying" or "committed") || journal.Entries is null)
+            throw new InvalidDataException("Unknown recovery journal.");
         if (journal.Phase is "committed" or "preparing") { CleanupTransaction(root); return; }
+        if (journal.Entries.Length == 0 && Directory.Exists(InstallationStateService.StatePath(root, "transaction")))
+            throw new InvalidDataException("Recovery journal has backups without entries.");
+        var changed = new List<JournalEntry>();
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in journal.Entries)
         {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Path) || string.IsNullOrWhiteSpace(entry.Backup))
+                throw new InvalidDataException("Invalid recovery entry.");
+            if (!paths.Add(entry.Path) || entry.Backup != "transaction/" + (paths.Count - 1) + ".bin")
+                throw new InvalidDataException("Inconsistent recovery entry.");
             if (entry.Path != "BepInEx/config/BepInEx.cfg" && !Distribution.IsModPath(entry.Path) && !Distribution.IsLoaderPath(entry.Path))
                 throw new InvalidDataException("Unsafe recovery target.");
-            if (!Regex.IsMatch(entry.Backup, @"^transaction/\d+\.bin$") || (entry.BeforeHash is not null && !Distribution.IsHash(entry.BeforeHash))
+            if ((entry.BeforeHash is not null && !Distribution.IsHash(entry.BeforeHash))
                 || (entry.AfterHash is not null && !Distribution.IsHash(entry.AfterHash))) throw new InvalidDataException("Invalid recovery entry.");
             string target = Distribution.Target(root, entry.Path);
             string? current = File.Exists(target) ? Distribution.Hash(target) : null;
             if (current != entry.BeforeHash && current != entry.AfterHash) throw new IOException("Recovery conflict; changed file preserved: " + entry.Path);
             if (entry.BeforeHash is not null && !Distribution.Hash(InstallationStateService.StatePath(root, entry.Backup)).Equals(entry.BeforeHash, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Recovery backup damaged; transaction preserved.");
+            // An unchanged target may be the locked file that triggered rollback.
+            if (current != entry.BeforeHash) changed.Add(entry);
         }
-        foreach (var entry in journal.Entries.Reverse())
+        changed.Reverse();
+        foreach (var entry in changed)
         {
             string target = Distribution.Target(root, entry.Path);
             if (entry.BeforeHash is null) { if (File.Exists(target)) File.Delete(target); }
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                string restored = InstallationStateService.StatePath(root, "recovery-tmp.bin");
-                File.Copy(InstallationStateService.StatePath(root, entry.Backup), restored, true);
-                File.Move(restored, target, true);
+                using var restored = new ScratchFile(Path.GetDirectoryName(path)!);
+                restored.Restore(InstallationStateService.StatePath(root, entry.Backup), target);
             }
         }
-        Restore("installation.json", journal.Receipt); Restore("logging.json", journal.Logging);
-        void Restore(string name, byte[]? bytes)
-        { string target = InstallationStateService.StatePath(root, name); if (bytes is null) File.Delete(target); else File.WriteAllBytes(target, bytes); }
+        Distribution.RestoreState(InstallationStateService.StatePath(root, "installation.json"), journal.Receipt);
+        Distribution.RestoreState(InstallationStateService.StatePath(root, "logging.json"), journal.Logging);
         CleanupTransaction(root);
     }
     private static void CleanupTransaction(string root)

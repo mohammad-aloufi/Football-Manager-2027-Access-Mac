@@ -33,6 +33,9 @@ internal sealed class CursorMemory
 
     internal void RecordPosition(IAccessibleElement element)
     {
+        // An explicit move or jump supersedes the pending saved position.
+        // A later table bind must not take the cursor away from the player.
+        if (NeedsCursorRestore) CancelDeferredRestore();
         var host = NavigationManager.Host;
         LastAnnouncement = element.GetAnnouncement();
         LastAnnouncementIndex = host.Stops.AnnouncementOccurrenceIndex != null && _session.Panels.ActivePanel != null
@@ -41,12 +44,30 @@ internal sealed class CursorMemory
         LastTablePosition = host.Contexts.GetTablePosition?.Invoke(element);
     }
 
-    internal void ClearLastAnnouncement() => LastAnnouncement = null;
+    internal void ClearLastAnnouncement()
+    {
+        LastAnnouncement = null;
+        CancelDeferredRestore();
+    }
+
+    internal void CancelDeferredRestore()
+    {
+        NeedsCursorRestore = false;
+        PendingRestoreAnnouncement = null;
+        PendingRestoreAnnouncementIndex = 1;
+        PendingRestorePanel = null;
+        PendingRestoreRetries = 0;
+    }
 
     internal void CommitCursorPosition()
     {
         var host = NavigationManager.Host;
         if (host?.Panels.GetIdentity == null || _session.Panels.ActivePanel == null || LastAnnouncement == null) return;
+
+        // The first stop is provisional while the saved row is still
+        // binding. Keep the saved entry until an actual move replaces it.
+        if (NeedsCursorRestore && PanelTracker.SameInstance(PendingRestorePanel, _session.Panels.ActivePanel))
+            return;
 
         var key = host.Panels.GetIdentity(_session.Panels.ActivePanel);
         if (key == null || host.CursorRestoreExcludedPanels.Contains(key)) return;
@@ -78,7 +99,7 @@ internal sealed class CursorMemory
         var host = NavigationManager.Host;
         if (PendingRestorePanel == null || PendingRestoreAnnouncement == null || host?.Stops.FindByAnnouncement == null)
         {
-            NeedsCursorRestore = false;
+            CancelDeferredRestore();
             return;
         }
 
@@ -88,10 +109,7 @@ internal sealed class CursorMemory
         // instance must still cancel this deferred restore.
         if (!PanelTracker.SameInstance(PendingRestorePanel, _session.Panels.ActivePanel))
         {
-            NeedsCursorRestore = false;
-            PendingRestoreAnnouncement = null;
-            PendingRestorePanel = null;
-            PendingRestoreRetries = 0;
+            CancelDeferredRestore();
             return;
         }
 
@@ -99,10 +117,7 @@ internal sealed class CursorMemory
         if (PendingRestoreRetries > MaxRestoreRetries)
         {
             Log.Info($"[NavigationManager] Deferred restore gave up after {MaxRestoreRetries} attempts for \"{PendingRestoreAnnouncement}\"");
-            NeedsCursorRestore = false;
-            PendingRestoreAnnouncement = null;
-            PendingRestorePanel = null;
-            PendingRestoreRetries = 0;
+            CancelDeferredRestore();
             return;
         }
 
@@ -114,11 +129,7 @@ internal sealed class CursorMemory
             LastAnnouncement = restored.GetAnnouncement();
             LastAnnouncementIndex = PendingRestoreAnnouncementIndex;
             LastTablePosition = host.Contexts.GetTablePosition?.Invoke(restored);
-            NeedsCursorRestore = false;
-            PendingRestoreAnnouncement = null;
-            PendingRestoreAnnouncementIndex = 1;
-            PendingRestorePanel = null;
-            PendingRestoreRetries = 0;
+            CancelDeferredRestore();
             _session.Announcer.AnnounceWithTransitions(_session.Announcer.GetDisplayAnnouncement(restored));
             Log.Info($"[NavigationManager] Deferred restore succeeded: \"{restored.GetAnnouncement()}\"");
         }

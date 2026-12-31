@@ -59,8 +59,9 @@ internal static class FixtureScheduleLoader
     // must not scroll their validated row away while it realizes/rebinds.
     internal static readonly object ReadLock = new object();
 
-    internal static void Load(ScreenWalker.FixtureScheduleItem item)
+    internal static void Load(ScreenWalker.FixtureScheduleItem item, object panel)
     {
+        var frame = new TableReadFrame(panel);
         try
         {
             lock (ReadLock)
@@ -76,7 +77,7 @@ internal static class FixtureScheduleLoader
                 {
                     try
                     {
-                        totalRows = MainThreadDispatcher.Invoke(() =>
+                        totalRows = frame.Invoke(() =>
                         {
                             if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
                             return item.Context.RowCount();
@@ -107,10 +108,11 @@ internal static class FixtureScheduleLoader
                 // still binding. Written only inside main-thread dispatches while this thread blocks
                 // on them, so there is no concurrent access.
                 var cache = new Dictionary<int, FixtureScheduleContext.Row>();
+                int observedCount = totalRows;
                 bool duplicatesLogged = false;
                 // One slice. Aborts when a context menu is open or opening — the sweep's scrolling
                 // would recycle the menu's anchor row and kill it (see ContextMenuGuard).
-                HarvestSlicer.Slice RunSlice(int fromIdx, int maxSliceRows) => MainThreadDispatcher.Invoke(() =>
+                HarvestSlicer.Slice RunSlice(int fromIdx, int maxSliceRows) => frame.Invoke(() =>
                 {
                     if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
                     long t0 = Stopwatch.GetTimestamp();
@@ -121,24 +123,29 @@ internal static class FixtureScheduleLoader
                     foreach (var kv in swept) cache[kv.Key] = kv.Value;
                     // Read in the same dispatch as the sweep, so it describes the very window the
                     // slice saw rather than one the game has since moved on from.
-                    return new HarvestSlicer.Slice(swept.Count, elapsed, item.Context.RowCount(), hitCap);
+                    observedCount = item.Context.RowCount();
+                    return new HarvestSlicer.Slice(swept.Count, elapsed, observedCount, hitCap);
                 });
                 // Must be called from THIS (background) thread, never from inside a dispatch: Invoke
                 // runs inline on the main thread, so a slice loop there would run start to finish in
                 // one frame and its yield would sleep the main thread — the opposite of the point.
                 // Each harvest gets what is left of the load's overall budget, not a budget of its
                 // own, so repeated post-scroll harvests cannot blow past TableLoadBudgetMs.
+                bool unstable = false;
                 HarvestSlicer.Outcome HarvestFrom(int fromIdx)
                 {
                     long left = TableLoadBudgetMs - (Environment.TickCount64 - start);
                     var slicer = new HarvestSlicer(SliceTargetMs, FirstSliceRows, 1, MaxSliceRows,
                                                    Math.Max(MinHarvestBudgetMs, left));
-                    return slicer.Run(new HarvestSlicer.Ops
+                    var result = slicer.Run(new HarvestSlicer.Ops
                     {
+                        ExpectedCount = totalRows,
                         RunSlice = cap => RunSlice(fromIdx, cap),
                         Yield = () => Thread.Sleep(SliceYieldMs),
                         NowMs = () => Environment.TickCount64,
                     });
+                    unstable = result is HarvestSlicer.Outcome.ListUnreadable or HarvestSlicer.Outcome.RowCountChanged;
+                    return result;
                 }
                 var outcome = HarvestFrom(0);
                 if (outcome == HarvestSlicer.Outcome.RowCountChanged)
@@ -149,14 +156,14 @@ internal static class FixtureScheduleLoader
                     // more against the settled list.
                     ServerText.LogBackground("[FixtureScheduleLoader] rows changed mid-harvest; restarting once");
                     cache.Clear();
+                    totalRows = observedCount;
+                    maxRows = harvestEnd = totalRows;
                     outcome = HarvestFrom(0);
                 }
-                if (outcome == HarvestSlicer.Outcome.ListUnreadable)
+                if (unstable)
                 {
-                    // The list went away mid-harvest (panel teardown, tab switch). What the cache
-                    // holds is part of a schedule that no longer exists; rendering it would present
-                    // a fragment of the season as the whole of it.
-                    ServerText.LogBackground("[FixtureScheduleLoader] list vanished mid-harvest; rendering schedule as unloaded");
+                    // A second change makes the cached fixtures incompatible.
+                    ServerText.LogBackground($"[FixtureScheduleLoader] harvest ended {outcome}; rendering schedule as unloaded");
                     item.Rows = null;
                     item.Truncated = false;
                     item.LoadFailed = true;
@@ -171,10 +178,11 @@ internal static class FixtureScheduleLoader
                     maxRows, RowReadyBudgetMs, rowBudget);
                 var ops = new StreamedTableReader<FixtureScheduleContext.Row>.Ops
                 {
+                    ExpectedTotal = totalRows,
                     ScrollAndCheckReady = idx =>
                     {
                         if (cache.ContainsKey(idx)) return 0;
-                        int pending = MainThreadDispatcher.Invoke(() =>
+                        int pending = frame.Invoke(() =>
                         {
                             if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
                             return item.Context.ScrollToRowPending(idx);
@@ -187,17 +195,18 @@ internal static class FixtureScheduleLoader
                         if (pending >= 0)
                         {
                             var harvest = HarvestFrom(idx + 1);
+                            if (unstable) return -1;
                             if (harvest != HarvestSlicer.Outcome.Complete)
                                 ServerText.LogBackground($"[FixtureScheduleLoader] post-scroll harvest at {idx + 1} ended {harvest}");
                         }
                         return pending;
                     },
-                    PollAndRead = idx => MainThreadDispatcher.Invoke(() =>
+                    PollAndRead = idx => frame.Invoke(() =>
                     {
                         if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
                         return item.Context.CountAndReadRow(idx);
                     }),
-                    ReadRow = idx => cache.TryGetValue(idx, out var cached) ? cached : MainThreadDispatcher.Invoke(() =>
+                    ReadRow = idx => cache.TryGetValue(idx, out var cached) ? cached : frame.Invoke(() =>
                     {
                         if (ContextMenuGuard.MenuActive()) throw new ContextMenuGuard.AbortException();
                         return item.Context.ReadRow(idx);
@@ -210,9 +219,9 @@ internal static class FixtureScheduleLoader
                 // null), so the very first row answered -1 and the reader stopped empty —
                 // indistinguishable here from a genuinely empty schedule, which reports a count of 0.
                 // Rendering that as an empty schedule fabricates "this club has no fixtures".
-                if (totalRows < 0 && result.Rows.Count == 0)
+                if (unstable || (totalRows < 0 && result.Rows.Count == 0))
                 {
-                    ServerText.LogBackground("[FixtureScheduleLoader] list not realized; rendering schedule as unloaded");
+                    ServerText.LogBackground("[FixtureScheduleLoader] list unavailable or changed during reading; rendering schedule as unloaded");
                     item.Rows = null;
                     item.Truncated = false;
                     item.LoadFailed = true;
@@ -220,7 +229,7 @@ internal static class FixtureScheduleLoader
                 }
                 item.Rows = result.Rows;
                 // Read whole: the cap was the season's own row count, so MoreRows cannot mean "cut
-                // off" — only a spent budget is a real omission. Without a count the fixed cap is
+                // off". A short read against that count is an omission. Without a count the fixed cap is
                 // back and a further row past it IS the omission, which is what Truncated means there.
                 item.Truncated = totalRows < 0 ? result.Truncated : result.Incomplete;
                 if (item.Truncated)

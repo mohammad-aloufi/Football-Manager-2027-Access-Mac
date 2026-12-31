@@ -14,6 +14,45 @@ function create(realRefresh=false){
  context.hasMsgView=token=>token.includes('msgview:');
  return{context,core,timers,feedback,logs,get reads(){return reads;},advance(value){now=value;},land(index=7){core.historyIndex=index;core.historyReady=true;core.refreshing=false;const waiters=core.historyWaiters;core.historyWaiters=[];waiters.forEach(f=>f());},expire(){for(const[id,timer]of timers)if(timer.at<=now){timers.delete(id);timer.fn();}}};
 }
+test('FMPedia Back restores only a unique related link on the original history slot',()=>{
+ const {core,context,advance}=create();
+ const toolbar={id:'previous',hasAttribute:name=>name==='data-fm-article-back'};
+ const link={textContent:'Tutoria',disabled:false,tabIndex:0,getAttribute:()=>null,getClientRects:()=>[{}],
+  focus(){context.document.activeElement=this;}};
+ const body={};
+ let links=[link];
+ context.document={title:'Tutoria',body,activeElement:toolbar,getElementById:id=>id===toolbar.id?toolbar:null,
+  querySelector:()=>null,querySelectorAll:()=>links};
+ context.FMTOKEN='article\x1fnames:1';
+ core.rememberNativeAction(toolbar.id);
+ core.restoreArticleLink();
+ assert.equal(context.document.activeElement,toolbar,'The old article is still on screen');
+ context.document.title='Treino';
+ context.FMTOKEN='article\x1fnames:2';
+ links=[link,link];
+ core.restoreArticleLink();
+ assert.equal(context.document.activeElement,toolbar,'Ambiguous links cannot take focus');
+ links=[link];
+ core.historyIndex=9;
+ core.restoreArticleLink();
+ assert.equal(context.document.activeElement,toolbar,'A different history entry retains its focus');
+ core.historyIndex=8;
+ context.document.activeElement={};
+ core.restoreArticleLink();
+ assert.notEqual(context.document.activeElement,link,'A later choice owns the cursor');
+ context.document.activeElement=toolbar;
+ core.restoreArticleLink();
+ assert.equal(context.document.activeElement,link);
+ assert.equal(core.nativeReturn,null);
+ context.document.activeElement=toolbar;
+ context.document.title='Tutoria';
+ core.rememberNativeAction(toolbar.id);
+ context.document.title='Treino';
+ advance(25001);
+ core.restoreArticleLink();
+ assert.equal(context.document.activeElement,toolbar,'Expired returns cannot steal focus');
+});
+
 test('confirmed menu opens stay silent and failed menu opens remain audible',()=>{
  const s=create();
  assert.equal(s.core.actResult('Opened menu'),false);
@@ -249,6 +288,35 @@ test('only the native search field paired with the activated opener receives foc
  assert.equal(core.actionFocus, null);
 });
 
+test('the optional name disclosure focuses only the unique middle name field in the same visit', () => {
+ const { context, core } = create();
+ const body = {}, field = { id: 'middle', tabIndex: 0, getClientRects: () => [{}],
+  getAttribute: () => null, focus() { context.document.activeElement = this; } };
+ const opener = { id: 'options', tabIndex: 0, getClientRects: () => [{}], getAttribute: () => null };
+ let fields = [field], original = opener;
+ context.FMTOKEN = 'biography';
+ context.document = { body, activeElement: opener, getElementById: id => id === opener.id ? original : null,
+  querySelectorAll: selector => selector === '[data-fm-middle-name]' ? fields : [] };
+ const action = { id: opener.id, owner: 'biography', nameOptions: true, candidates: [] };
+ core.actionFocus = action;
+ core.restoreActionFocus(opener.id);
+ assert.equal(context.document.activeElement, opener, 'The disclosure is still visible');
+ original = null;
+ context.document.activeElement = body;
+ core.restoreActionFocus(opener.id);
+ assert.equal(context.document.activeElement, field);
+ assert.equal(core.actionFocus, null);
+ for (const state of ['moved', 'duplicate', 'another screen', 'ordinary button']) {
+  context.document.activeElement = state === 'moved' ? { id: 'new-choice' } : body;
+  const focus = context.document.activeElement;
+  fields = state === 'duplicate' ? [field, field] : [field];
+  context.FMTOKEN = state === 'another screen' ? 'other' : 'biography';
+  core.actionFocus = { ...action, nameOptions: state !== 'ordinary button' };
+  core.restoreActionFocus(opener.id);
+  assert.equal(context.document.activeElement, focus, state);
+ }
+});
+
 test('a changed agent reply receives focus only while the reader is still at the originating action', () => {
  const { context, core } = create();
  const start = source.indexOf('FM.conversation = {');
@@ -314,6 +382,32 @@ test('new input cancels an undispatched command and its eventual feedback',async
 test('deadline failure removes its waiter and a late body never replays the command',async()=>{const s=create();let sends=0;const work=s.core.historyCommand('back',()=>sends++);s.advance(25000);s.expire();await work;assert.equal(sends,0);assert.equal(s.feedback.length,1);assert.equal(s.core.historyWaiters.length,0);s.land();assert.equal(sends,0);});
 test('a newer pending history intent supersedes the old one without another read',async()=>{const s=create();const sends=[];const old=s.core.historyCommand('back',()=>sends.push('back')),current=s.core.historyCommand('forward',()=>sends.push('forward'));assert.equal(s.reads,1);s.land(12);await Promise.all([old,current]);assert.deepEqual(sends,['forward']);assert.equal(s.core.historyMove.from,12);assert.equal(s.feedback.length,0);assert.equal(s.timers.size,0);});
 
+test('an opposite history command may follow only the acknowledged adjacent arrival',async()=>{
+ for (const scenario of ['back','forward','wrong index','wrong owner','extra visit','new event','same direction','cancel']) {
+  const s=create();
+  const first=scenario==='forward'?'forward':'back';
+  const second=scenario==='same direction'?first:first==='back'?'forward':'back';
+  s.context.FMTOKEN='agenda';
+  s.core.historyReady=true;
+  await s.core.historyCommand(first,async()=>'');
+  assert.equal(s.core.refreshing,true);
+  s.core.screenEventOwner='portal';
+  let sends=0;
+  const work=s.core.historyCommand(second,()=>sends++);
+  assert.equal(sends,0);
+  s.context.FMTOKEN=scenario==='wrong owner'?'squad':'portal';
+  s.core.bodyVisit+=scenario==='extra visit'?2:1;
+  if(scenario==='new event')s.core.screenEventRevision++;
+  if(scenario==='cancel')s.core.historyMove=null;
+  s.land(scenario==='wrong index'?4:first==='back'?7:9);
+  await work;
+  const accepted=scenario==='back'||scenario==='forward';
+  assert.equal(sends,accepted?1:0,scenario);
+  if(accepted)assert.equal(s.core.historyMove.from,s.core.historyIndex);
+  else assert.equal(s.core.historyMove,null);
+ }
+});
+
 test('same-index native replacement arrives only at a different observed page owner',()=>{const s=create();const key=s.core.historyKey(8,'123#binding:1');const move={from:8,fromKey:key,direction:'back'};assert.equal(s.core.historyArrived(move,8,'123#binding:2'),false);assert.equal(s.core.historyArrived(move,8,'456#binding:3'),true);assert.equal(s.core.historyArrived({...move,waiting:true},8,'456'),false);assert.equal(s.core.historyArrived(move,null,'456'),false);});
 test('same-index virtual message transitions are destinations in both directions',()=>{const s=create();for(const direction of ['back','forward']){const move={from:8,fromKey:s.core.historyKey(8,'123'),direction};assert.equal(s.core.historyArrived(move,8,'123\x1fmsgview:open'),true);assert.equal(s.core.historyArrived(move,9,'456'),direction==='forward');}});
 
@@ -352,6 +446,31 @@ test('returning to a rebound overlay preserves the exact history link instead of
  dialog.pending=dialog.state.key;
  dialog.afterRefresh();
  assert.equal(s.context.document.activeElement,heading);
+});
+test('nested cancellation restores only its original overlay across a brief base view',()=>{
+ for(const mode of ['return','different','expired','input']){
+  const s=create(),start=source.indexOf('FM.dialog = {'),end=source.indexOf('\n};',start);
+  vm.runInNewContext(source.slice(start,end+3),s.context);
+  const dialog=s.context.FM.dialog,owner={key:'parent'},child={key:'confirmation',origin:'command',base:'parent'};
+  dialog.stack=[owner,child];dialog.state=child;
+  let shown=null;
+  const overlay=key=>({getAttribute:name=>name==='data-fm-native-overlay'?key:null});
+  const target={id:'command',getClientRects:()=>[1],getAttribute:()=>null,focus(){s.context.document.activeElement=this;}};
+  s.context.document={querySelector:selector=>selector==='[data-fm-native-loading]'?null:shown,
+    querySelectorAll:()=>[],getElementById:id=>id==='command'?target:null,
+    createElement:()=>({content:{querySelector:()=>overlay('parent')}})};
+  s.context.FMTOKEN='match';
+  dialog.beforeRefresh('',null,'match');dialog.afterRefresh();
+  dialog.beforeRefresh('',null,'match');dialog.afterRefresh();
+  if(mode==='different')dialog.beforeRefresh('',null,'another-match');
+  if(mode==='expired')s.advance(2501);
+  if(mode==='input')dialog.parentReturn=null;
+  dialog.beforeRefresh(' data-fm-native-overlay="parent"',null,'parent');
+  if(mode!=='return'){assert.equal(dialog.returning,null);continue;}
+  shown=overlay('parent');s.context.FMTOKEN='parent';dialog.afterRefresh();
+  assert.equal(s.context.document.activeElement,target);
+  assert.equal(dialog.parentReturn,null);
+ }
 });
 test('an unrealized or hidden history target retains its pending exact return',()=>{
  const s=create(),body={};const hidden={focus(){}};
@@ -570,6 +689,7 @@ test('a body overtaken by a native screen event cannot replace the title or focu
  const olderBody=core.bodyRequest;
  core.screenEventOwner='database';
  core.screenEventRevision++;
+ core.consumeScreenEvent('database', 0);
  core.refresh(false,true);
  await olderBody;
  assert.equal(context.document.title,'Inbox');
@@ -578,6 +698,112 @@ test('a body overtaken by a native screen event cannot replace the title or focu
  assert.deepEqual(calls.at(-1),[true,false]);
  assert.equal(core.pending,false);
 });
+test('a superseded retry cannot replace a newer screen after recovery', async () => {
+ const s = create(true);
+ const {context, core} = s;
+ context.AbortController = AbortController;
+ context.FMTOKEN = 'inbox';
+ let attempts = 0;
+ context.fetch = async () => {
+  attempts++;
+  if (attempts === 1) throw Error('Disconnected');
+  return {ok:true, headers:{get:name=>name==='X-FM-Token'?'inbox':null}, text:async()=>'<p>New inbox</p>'};
+ };
+ const body = {id:'',matches:()=>false};
+ context.document = {body,activeElement:body,getElementById:id=>id==='fmroot'?{}:null,querySelector:()=>null};
+ context.FM.dialog = {beforeRefresh(){}};
+ context.FM.conversation = {restore(){}};
+ context.Idiomorph = {morph(){}};
+ let replacements = 0;
+ core.replaceBody = () => { replacements++; };
+ core.refresh(true);
+ await core.bodyRequest;
+ assert.equal(core.refreshFails,1);
+ core.refresh();
+ await core.bodyRequest;
+ assert.equal(core.refreshFails,0);
+ s.advance(1500);
+ s.expire();
+ await core.bodyRequest;
+ assert.equal(attempts,2);
+ assert.equal(replacements,1);
+});
+
+test('failed body reads cannot authorize a history command from the former index', async () => {
+ const s = create(true);
+ s.context.AbortController = AbortController;
+ s.context.FMTOKEN = 'old-inbox';
+ s.core.historyReady = true;
+ s.context.fetch = async () => { throw Error('Disconnected'); };
+ s.core.refresh();
+ await s.core.bodyRequest;
+ let sends = 0;
+ const move = s.core.historyCommand('back', () => sends++);
+ await Promise.resolve();
+ assert.equal(sends,0);
+ s.land(4);
+ await move;
+ assert.equal(sends,1);
+ assert.equal(s.core.historyMove.from,4);
+});
+
+test('a transient failure still receives its scheduled retry without another read', async () => {
+ const s = create(true);
+ s.context.AbortController = AbortController;
+ s.context.FMTOKEN = 'inbox';
+ let attempts = 0;
+ s.context.fetch = async () => { attempts++; throw Error('Disconnected'); };
+ s.core.refresh();
+ await s.core.bodyRequest;
+ for (let i = 1; i <= 4; i++) {
+  s.advance(1500 * i);
+  s.expire();
+  await s.core.bodyRequest;
+ }
+ assert.equal(attempts,4);
+ assert.equal(s.core.refreshing,false);
+ assert.equal(s.timers.size,0);
+});
+
+for (const caseName of ['queued hard', 'in-flight hard', 'soft']) {
+test('a ' + caseName + ' refresh deferred by a popup is applied once', async () => {
+ const {context, core} = create(true);
+ context.AbortController = AbortController;
+ context.FMTOKEN = 'match';
+ context.FM.dropdown = {pending: null};
+ context.FM.dialog = {beforeRefresh() {}};
+ context.FM.conversation = {restore() {}};
+ const body = {id: '', matches: () => false};
+ const root = {};
+ context.document = {body, activeElement: body, getElementById: id => id === 'fmroot' ? root : null,
+  querySelector: () => null};
+ const reads = [];
+ context.Idiomorph = {morph() { reads.push('morph'); }};
+ core.replaceBody = () => reads.push('replace');
+ context.fetch = async () => ({
+  ok: true,
+  headers: {get: name => name === 'X-FM-Token' ? 'match' : null},
+  text: async () => '<button>Pause</button>'
+ });
+ core.refresh(caseName === 'in-flight hard');
+ core.refresh(caseName === 'queued hard');
+ context.FM.dropdown.pending = {id: 'picker'};
+ await core.bodyRequest;
+ assert.equal(core.ddpend, true);
+ context.FM.dropdown.pending = null;
+ core.refresh();
+ await core.bodyRequest;
+ const first = caseName === 'soft' ? 'morph' : 'replace';
+ assert.deepEqual(reads, [first]);
+ assert.equal(core.pendingHard, false);
+ assert.equal(core.pendingScreen, null);
+ assert.equal(core.ddpend, false);
+ core.refresh();
+ await core.bodyRequest;
+ assert.deepEqual(reads, [first, 'morph']);
+});
+}
+
 test('an in-place body read does not revive a remembered control while the reader is browsing', async () => {
  const {context, core, logs} = create(true);
  const body = {id: '', matches: () => false};
@@ -594,8 +820,8 @@ test('an in-place body read does not revive a remembered control while the reade
  context.FM.dialog = {beforeRefresh() {}};
  context.FM.conversation = {restore() {}};
  context.FMTOKEN = 'match\x1fnames:1';
- core.pos.match = play.id;
- core.pos.destination = play.id;
+ core.rememberPosition('match',play.id);
+ core.rememberPosition('destination',play.id);
  let incoming = 'match\x1fnames:2';
  context.fetch = async () => ({
   ok: true,
@@ -611,5 +837,51 @@ test('an in-place body read does not revive a remembered control while the reade
  await core.bodyRequest;
  assert.equal(context.document.activeElement, play, 'A real screen arrival retains focus memory');
  assert.deepEqual(logs, []);
+});
+test('names preceding a native overlay preserve the cursor and ordering of its observations', () => {
+ const {core} = create();
+ for (const overlay of ['filter:open','navigator:open','menu:open']) {
+  const first = '42#binding:1\x1fnames:3\x1f' + overlay;
+  const current = first.replace('names:3','names:30');
+  core.rememberPosition(first, 'opener');
+  assert.equal(core.pos.get(core.screenIdentity(current)), 'opener');
+  assert.equal(core.coversScreen(current, first), true);
+  assert.equal(core.coversScreen(first, current), false);
+  assert.equal(core.coversScreen(current.replace('binding:1','binding:2'), first), false);
+  assert.equal(core.coversScreen(current + '\x1fother', first), false);
+  assert.equal(core.coversScreen(current.replace('names:30','names:30a'), first), false);
+ }
+});
+test('changing overlay signatures cannot exhaust native or message history', () => {
+ const {core} = create();
+ const inbox = '42#binding:1';
+ const message = inbox + '\x1fmsgview:open';
+ core.rememberHistoryFocus(8, inbox, 'row');
+ core.rememberHistoryFocus(8, message, 'reply', '45');
+ const first = message + '\x1fmenu:0:details';
+ core.rememberHistoryFocus(8, first, 'details', '45');
+ for (let i = 0; i < 512; i++) {
+  const signature = ['filterpopup:team|','menu:0:','bmedit:'][i % 3] + i;
+  core.rememberHistoryFocus(8, inbox + '\x1f' + signature, 'item-' + i);
+ }
+ assert.equal(Object.keys(core.historyPos).length, 514);
+ assert.equal(core.historyTarget(8, first, ''), undefined);
+ assert.equal(core.historyMessagePos[core.historyKey(8, first)], undefined);
+ assert.equal(core.historyTarget(8, inbox, ''), 'row');
+ assert.equal(core.historyTarget(8, message, '<span data-fm-message-view-id="45">'), 'reply');
+ assert.equal(core.historyTarget(8, inbox + '\x1fmenu:0:511', ''), 'item-511');
+});
+test('recent cursor positions stay bounded while exact history survives eviction', () => {
+ const {core} = create();
+ core.rememberPosition('old','first');
+ core.rememberHistoryFocus(4,'old','first');
+ for (let i = 0; i < 511; i++) core.rememberPosition('player#binding:' + i,'row' + i);
+ core.rememberPosition('player#binding:0\x1fnames:7','updated');
+ core.rememberPosition('new','last');
+ assert.equal(core.pos.size,512);
+ assert.equal(core.pos.has('old'),false);
+ assert.equal(core.pos.get('player#binding:0'),'updated');
+ assert.equal(core.pos.get('new'),'last');
+ assert.equal(core.historyPos[core.historyKey(4,'old')],'first');
 });
 test('a failed refresh component is logged while later accessibility hooks continue',()=>{const s=create();let later=0;s.core.onRefresh(()=>{throw Error('Controlled component failure');});s.core.onRefresh(()=>later++);s.core.runAfterRefresh();assert.equal(later,1);assert.equal(s.logs.length,1);assert.match(s.logs[0],/afterRefresh hook 0 failed: Controlled component failure/);});

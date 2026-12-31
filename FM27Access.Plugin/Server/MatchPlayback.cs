@@ -34,14 +34,14 @@ internal static class MatchPlayback
     internal static void PauseIfPlaying()
     {
         var (button, playing) = FindPlayPause();
-        if (button != null && playing == true) ClickSIButton(button, PlayPauseButtonName);
+        if (button != null && playing == true) PressPlayback(button, playing);
     }
 
     /// <summary>Presses play/pause only when the match is observably paused. Main thread only.</summary>
     internal static void ResumeIfPaused()
     {
         var (button, playing) = FindPlayPause();
-        if (button != null && playing == false) ClickSIButton(button, PlayPauseButtonName);
+        if (button != null && playing == false) PressPlayback(button, playing);
     }
 
     /// <summary>
@@ -65,11 +65,44 @@ internal static class MatchPlayback
     private static string ToggleCore()
     {
         var (button, playing) = FindPlayPause();
-        if (button == null || !ClickSIButton(button, PlayPauseButtonName))
-            return $"play pause button {Degrade.Unavailable}";
+        return PressPlayback(button, playing);
+    }
+
+    private static string PressPlayback(VisualElement button, bool? playing)
+    {
+        try
+        {
+            if (button == null || !ClickSIButton(button, PlayPauseButtonName))
+                return $"play pause button {Degrade.Unavailable}";
+        }
+        catch (Exception ex)
+        {
+            // The callback may have changed the sprite before throwing.
+            // Observe the same button once without issuing another click.
+            Degrade.Note($"Playback callback interrupted ({ex.GetType().Name}).");
+            if (!ConfirmedPlaybackChange(button, playing))
+                return "The playback change could not be confirmed. Check the current match state.";
+        }
         if (playing == true) return "pausing";
         if (playing == false) return "resuming";
         return "play pause pressed";
+    }
+
+    private static bool ConfirmedPlaybackChange(VisualElement button, bool? playing)
+    {
+        if (!playing.HasValue) return false;
+        try
+        {
+            var (current, now) = FindPlayPause();
+            return current != null && current.Pointer == button.Pointer
+                && current.panel != null && ElementBridge.IsVisibleInHierarchy(current)
+                && now == !playing.Value;
+        }
+        catch (Exception ex)
+        {
+            Degrade.Note($"Playback state unavailable ({ex.GetType().Name}).");
+            return false;
+        }
     }
 
     /// <summary>
@@ -110,8 +143,37 @@ internal static class MatchPlayback
             Degrade.Note("[MatchPlayback] settings button not found on the playback strip.");
             return $"match settings {Degrade.Unavailable}";
         }
-        if (!ClickSIButton(button, SettingsName)) return $"match settings {Degrade.Unavailable}";
-        return "";
+        bool? wasOpen = SettingsVisible();
+        try
+        {
+            return ClickSIButton(button, SettingsName) ? "" : $"match settings {Degrade.Unavailable}";
+        }
+        catch (Exception ex)
+        {
+            // The click can already have opened the settings card. A card
+            // that was present before the click cannot confirm this action.
+            Degrade.Note($"Match settings callback interrupted ({ex.GetType().Name}).");
+            return wasOpen == false && SettingsVisible() == true ? ""
+                : "Opening match settings could not be confirmed. Check the current screen.";
+        }
+    }
+
+    private static bool? SettingsVisible()
+    {
+        try
+        {
+            var panels = NavigationManager.GetAllOpenPanels();
+            if (panels == null) return null;
+            foreach (var entry in panels)
+                if (entry.Panel is VisualElement panel && NavigationManager.GetPanelName(panel) == "MatchPreferencesCard"
+                    && panel.panel != null && ElementBridge.IsVisibleInHierarchy(panel)) return true;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Degrade.Note($"Match settings visibility unavailable ({ex.GetType().Name}).");
+            return null;
+        }
     }
 
     internal static (VisualElement Button, bool? Playing) FindPlayPause()
@@ -154,6 +216,8 @@ internal static class MatchPlayback
 
     private static bool ClickSIButton(VisualElement button, string what)
     {
+        if (button.panel == null || !button.enabledInHierarchy || !ElementBridge.IsVisibleInHierarchy(button))
+            return false;
         var si = button.TryCast<SI.Bindable.SIButton>();
         if (si == null)
         {

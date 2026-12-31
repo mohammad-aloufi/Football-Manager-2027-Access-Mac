@@ -3,22 +3,24 @@ $ErrorActionPreference='Stop'
 
 function Get-ProductionLoggingText([string]$Text) {
     # Preserve comments and unrelated sections/keys. Refuse ambiguous duplicate settings.
+    $prefix=''
+    if($Text.StartsWith([char]0xFEFF)){$prefix=$Text.Substring(0,1);$Text=$Text.Substring(1)}
     foreach($setting in @(
         @('Logging.Console','Enabled','false'),
         @('Logging.Disk','Enabled','true'),
         @('Logging.Disk','LogLevels','Fatal, Error, Warning'))){
         $section=[regex]::Escape($setting[0]);$key=[regex]::Escape($setting[1]);$value=$setting[2]
-        $matches=[regex]::Matches($Text,"(?ms)^\[$section\][^\r\n]*(?:\r?\n|$).*?(?=^\[|\z)")
+        $matches=[regex]::Matches($Text,"(?ms)^[^\S\r\n]*\[$section\][^\r\n]*(?:\r?\n|$).*?(?=^[^\S\r\n]*\[|\z)")
         if($matches.Count -gt 1){throw "Duplicate BepInEx section: $($setting[0])"}
         if($matches.Count -eq 0){$Text+="`r`n[$($setting[0])]`r`n$($setting[1]) = $value`r`n";continue}
         $block=$matches[0].Value
-        $keys=[regex]::Matches($block,"(?m)^$key[^\S\r\n]*=[^\r\n]*")
+        $keys=[regex]::Matches($block,"(?m)^([^\S\r\n]*)$key[^\S\r\n]*=[^\r\n]*")
         if($keys.Count -gt 1){throw "Duplicate BepInEx setting: $($setting[0]).$($setting[1])"}
-        if($keys.Count -eq 1){$replacement=$block.Remove($keys[0].Index,$keys[0].Length).Insert($keys[0].Index,"$($setting[1]) = $value")}
+        if($keys.Count -eq 1){$replacement=$block.Remove($keys[0].Index,$keys[0].Length).Insert($keys[0].Index,"$($keys[0].Groups[1].Value)$($setting[1]) = $value")}
         else{$replacement=$block.TrimEnd()+"`r`n$($setting[1]) = $value`r`n"}
         $Text=$Text.Remove($matches[0].Index,$block.Length).Insert($matches[0].Index,$replacement)
     }
-    return $Text
+    return $prefix+$Text
 }
 
 function Set-ProductionLogging([string]$GamePath,[string]$ReceiptPath) {
@@ -27,13 +29,21 @@ function Set-ProductionLogging([string]$GamePath,[string]$ReceiptPath) {
     $existed=Test-Path -LiteralPath $path
     $original=[byte[]]@()
     if($existed){$original=[IO.File]::ReadAllBytes($path)}
-    $text=if($existed){[IO.File]::ReadAllText($path)}else{''}
+    # Detect the BOM from the saved bytes, then decode the whole input strictly.
+    # The original BOM stays in the text so writing it does not add a second one.
+    $stream=[IO.MemoryStream]::new($original)
+    $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
+    try {
+        $null=$reader.Peek()
+        $encoding=[Text.Encoding]::GetEncoding($reader.CurrentEncoding.CodePage,
+            [Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback)
+    } finally {$reader.Dispose()}
+    $text=$encoding.GetString($original)
     $updated=Get-ProductionLoggingText $text
     # Preserve native line endings, including LF inside multiline comments and
     # CRLF around settings. Removing a setting's CR makes ConfigFile rewrite it
     # on first launch and invalidates an otherwise unchanged removal receipt.
-    $encoding=[Text.UTF8Encoding]::new($false)
-    $bytes=[byte[]]($encoding.GetPreamble()+$encoding.GetBytes($updated))
+    $bytes=$encoding.GetBytes($updated)
     $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
     $receipt=@{schema=1;root=[IO.Path]::GetFullPath($GamePath);existed=$existed;original=[Convert]::ToBase64String($original);sha256=$hash;state='applying'}
     New-Item -ItemType Directory -Force ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ReceiptPath))),([IO.Path]::GetDirectoryName($path)) | Out-Null

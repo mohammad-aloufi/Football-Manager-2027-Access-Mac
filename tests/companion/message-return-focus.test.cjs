@@ -14,15 +14,168 @@ function create({same=false,unread=false}={}){
  const context={document,FMTOKEN:same?'Messages':'Portal',encodeURIComponent,setTimeout:fn=>fn(),hasMenu:()=>false,
   hasMsgView:t=>t.includes('msgview:'),stripMsgView:t=>t.replace(/\x1fmsgview:open/,''),
   FM:{core:{msgStash:null,screenIdentity:t=>t.replace(/\x1fnames:\d+/,''),command(){return Promise.resolve();},refresh(){},actResult(){}},messages:{refocus:e=>e.focus()}}};
+ const visit=source.indexOf('captureVisit: function');
+ vm.runInNewContext('Object.assign(FM.core,{'+source.slice(visit,source.indexOf('  command: function',visit))+'});',context);
  vm.runInNewContext(source.slice(start,end+3),context,{filename:'production-message-view.js'});
  function setRows(values){rows=values.map(([id,message])=>({id,closest:()=>({getAttribute:name=>name==='data-fm-message-id'?message:null}),focus(){document.activeElement=this;}}));return rows;}
  function open(){setRows([['old-first','11'],['old-origin','22'],['old-last','33']]);context.FM.msgview.open('old-origin');context.FM.msgview.viewObserved=true;}
  function land(values){context.FMTOKEN='Messages';setRows(values);document.activeElement=document.body;context.FM.msgview.refreshUnread();context.FM.msgview.restoreUnreadFocus();}
  return{document,view:context.FM.msgview,context,filter,setRows,open,land,focus:()=>document.activeElement?.id};
 }
+function readingPane(){
+ const s=create({same:true}), timers=new Map(), calls=[];
+ let next=0;
+ const pane={textContent:'Old',focus(){s.document.activeElement=this;}};
+ s.document.querySelector=selector=>selector==='[data-fm-msg-body]'?pane:null;
+ s.context.setTimeout=fn=>{timers.set(++next,fn);return next;};
+ s.context.clearTimeout=id=>timers.delete(id);
+ const offset=source.indexOf('FM.messages = {');
+ vm.runInNewContext(source.slice(offset,source.indexOf('\n};',offset)+3),s.context);
+ s.context.FM.core.command=(url,reply,failed)=>calls.push({url,reply,failed});
+ s.context.FM.core.fetchSeq=0;
+ return {...s,pane,timers,calls,messages:s.context.FM.messages};
+}
+test('a reading pane has only one pending poll through interleaved body and command replies',()=>{
+ const s=readingPane();
+ s.messages.open('first');
+ s.messages.focusBody();
+ s.calls[0].reply('Activated first');
+ s.context.FM.core.fetchSeq++;
+ s.messages.focusBody();
+ assert.equal(s.timers.size,1);
+ s.pane.textContent='New';
+ s.messages.focusBody();
+ assert.equal(s.timers.size,0);
+ assert.equal(s.document.activeElement,s.pane);
+});
+test('a delayed reading pane cannot focus a body on a different screen',()=>{
+ const s=readingPane();
+ s.messages.open('first');
+ s.context.FMTOKEN='Another screen';
+ s.pane.textContent='Another owner';
+ s.messages.focusBody();
+ assert.equal(s.document.activeElement,null);
+ assert.equal(s.messages.wantBody,false);
+});
+test('Alt+Left cannot follow an email button reused on another reading surface',()=>{
+ const s=readingPane();
+ const region={id:'new-list',focus(){s.document.activeElement=this;}};
+ const lookup=s.document.querySelector;
+ s.document.querySelector=selector=>selector==='[data-fm-msg-list]'?region:lookup(selector);
+ s.setRows([['first','11']]);
+ s.messages.open('first');
+ s.calls[0].reply('Activated first');
+ s.context.FM.core.fetchSeq++;
+ s.pane.textContent='New';
+ s.messages.focusBody();
+ s.messages.goLabel();
+ assert.equal(s.focus(),'first');
+ s.context.FMTOKEN='Other inbox';
+ s.setRows([['first','99']]);
+ s.messages.goLabel();
+ assert.equal(s.focus(),'new-list');
+});
+test('opening a new email cannot move focus away from a later cursor choice',()=>{
+ const s=readingPane();
+ const [first,next]=s.setRows([['first','11'],['next','22']]);
+ first.focus();
+ s.messages.open('first');
+ next.focus();
+ s.calls[0].reply('Activated first');
+ s.context.FM.core.fetchSeq++;
+ s.pane.textContent='New';
+ s.messages.focusBody();
+ assert.equal(s.document.activeElement,next);
+ assert.equal(s.messages.wantBody,false);
+});
+test('an old reading pane reply cannot schedule a poll for a newer message',()=>{
+ const s=readingPane();
+ s.messages.open('first');
+ s.messages.open('second');
+ s.calls[0].reply('Activated first');
+ assert.equal(s.timers.size,0);
+ s.context.FM.core.fetchSeq++;
+ s.calls[1].reply('Activated second');
+ assert.equal(s.timers.size,1);
+ s.pane.textContent='First message';
+ s.messages.focusBody();
+ assert.equal(s.document.activeElement,null);
+ assert.equal(s.messages.wantBody,true);
+ s.context.FM.core.fetchSeq++;
+ s.pane.textContent='Second message';
+ s.messages.focusBody();
+ assert.equal(s.document.activeElement,s.pane);
+ assert.equal(s.messages.current.id,'second');
+ assert.equal(s.timers.size,0);
+});
+
+for (const change of ['after command', 'during delay', 'new message', 'same inbox', 'user choice']) {
+ test('the deferred unread refresh respects its owner and visit during ' + change, async () => {
+  const s = create({same:true, unread:true});
+  s.filter.getAttribute = () => null;
+  s.filter.hasAttribute = name => name === 'data-fm-selected';
+  const timers = [], replies = [], reads = [];
+  s.context.setTimeout = fn => timers.push(fn);
+  s.context.FM.core.command = (url, reply) => { replies.push(reply); return Promise.resolve(); };
+  s.context.FM.core.refresh = hard => reads.push(hard);
+  s.open();
+  await new Promise(setImmediate);
+  reads.length = 0;
+  s.view.refreshUnread();
+  assert.equal(replies.length, 2);
+  if (change === 'after command') s.context.FMTOKEN = 'Other';
+  replies[1]('Activated Unread');
+  if (change === 'during delay') s.context.FMTOKEN = 'Other';
+  if (change === 'new message') s.view.open('old-last');
+  if (change === 'user choice') s.view.cancelPendingFocus();
+  timers.forEach(fn => fn());
+  assert.deepEqual(reads, ['same inbox', 'user choice'].includes(change) ? [true] : []);
+  assert.equal(s.view.restoreUnreadRow, change === 'same inbox');
+ });
+}
 test('Portal to Messages restores the same native message despite changed DOM ids',()=>{const s=create();s.open();s.land([['new-first','11'],['new-origin','22'],['new-last','33']]);assert.equal(s.focus(),'new-origin');});
 test('a retained message follows its native identity after a same-inbox reorder',()=>{const s=create({same:true});s.open();s.land([['new-first','11'],['new-last','33'],['new-origin','22']]);assert.equal(s.focus(),'new-origin');});
 test('Unread removal preserves the inherited next-row position',()=>{const s=create({same:true,unread:true});s.open();s.land([['new-first','11'],['next-unread','33']]);assert.equal(s.focus(),'next-unread');});
+test('a pressed Unread button with the read row already removed restores the next subject directly',()=>{
+ const s=create({same:true,unread:true});
+ s.filter.getAttribute=name=>name==='aria-pressed'?'true':null;
+ s.filter.hasAttribute=name=>name==='data-fm-selected';
+ const requests=[];
+ s.context.FM.core.command=url=>{requests.push(url);return Promise.resolve();};
+ s.open();
+ s.land([['new-first','11'],['next-unread','33']]);
+ assert.equal(s.focus(),'next-unread');
+ assert.equal(requests.filter(url=>url.startsWith('/activate')).length,0);
+});
+test('a late unread reorder follows the actual next message instead of the recycled row id',()=>{
+ const s=create({same:true,unread:true});
+ s.open();
+ s.land([['first','11'],['next-unread','33']]);
+ s.setRows([['next-unread','44'],['moved','33']]);
+ s.document.activeElement=s.document.body;
+ s.view.restoreUnreadFocus();
+ assert.equal(s.focus(),'moved');
+});
+test('a departed next unread message cannot steal focus through a reused id',()=>{
+ const s=create({same:true,unread:true});
+ s.open();
+ s.land([['first','11'],['next-unread','33']]);
+ s.setRows([['next-unread','44']]);
+ s.document.activeElement=s.document.body;
+ s.view.restoreUnreadFocus();
+ assert.equal(s.focus(),'body');
+});
+test('a still-focused recycled subject with no unique record falls back to the inbox filter',()=>{
+ for (const replacements of [[['next-unread','44']],[['next-unread','44'],['one','33'],['two','33']]]) {
+  const s=create({same:true,unread:true});
+  s.context.FM.core.canFocus=control=>control===s.filter;
+  s.open();
+  s.land([['first','11'],['next-unread','33']]);
+  s.setRows(replacements)[0].focus();
+  s.view.restoreUnreadFocus();
+  assert.equal(s.focus(),'unread-filter');
+ }
+});
 test('the final unread message returns to the selected empty native filter',()=>{const s=create({same:true,unread:true});s.open();s.land([]);assert.equal(s.focus(),'unread-filter');});
 test('an ambiguous native identity never arbitrarily chooses one duplicate',()=>{const s=create();s.open();s.land([['first','11'],['duplicate-one','22'],['duplicate-two','22']]);assert.equal(s.focus(),'first');});
 test('late lost focus revalidates the native record instead of a recycled DOM id',()=>{const s=create({same:true});s.open();s.land([['new-first','11'],['returned','22']]);s.setRows([['returned','44'],['actual-message','22']]);s.document.activeElement=s.document.body;s.view.restoreUnreadFocus();assert.equal(s.focus(),'actual-message');});
@@ -34,6 +187,8 @@ test('an intermediate inbox before the view opens keeps the original stash',()=>
 function pending(){
  const s=create({same:true});let finish,fail;const sent=[],feedback=[];let refreshes=0;
  s.context.FM.core.refreshing=true;
+ s.context.FM.core.bodyVisit = 0;
+ s.context.FM.core.screenEventRevision = 0;
  s.context.FM.core.waitForHistoryBody=()=>new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
  s.context.FM.core.command=(url,reply)=>{sent.push(url);return new Promise(resolve=>{s.reply=text=>{reply(text);resolve(text);};});};
  s.context.FM.core.actResult=text=>feedback.push(text);
@@ -46,6 +201,30 @@ test('an in-flight real-body boundary defers one dispatch and resolves the same 
 test('a departed or ambiguous message never turns into the current row at the previous position',async()=>{for(const rows of [[['old-origin','33']],[['one','22'],['two','22']]]){const s=pending();s.land(rows);await s.work;assert.equal(s.sent.length,0);assert.equal(s.feedback.length,1);assert.equal(s.refreshes(),1);}});
 test('later keyboard or pointer choice cancels an undispatched message intent',async()=>{const s=pending();s.view.pendingOpen=null;s.land([['new-origin','22']]);await s.work;assert.equal(s.sent.length,0);assert.equal(s.feedback.length,0);});
 test('a changed native inbox cancels an undispatched message intent',async()=>{const s=pending();s.context.FMTOKEN='Different-native-inbox';s.land([['new-origin','22']]);await s.work;assert.equal(s.sent.length,0);assert.equal(s.feedback.length,0);});
+test('a previous inbox visit cannot activate a message when the same inbox returns', async () => {
+  for (const counter of ['screenEventRevision', 'bodyVisit']) {
+    const s = pending();
+    s.context.FMTOKEN = 'Other screen';
+    s.context.FM.core[counter] = 1;
+    s.context.FMTOKEN = 'Messages';
+    s.context.FM.core[counter] = 2;
+    s.land([['new-origin', '22']]);
+    await s.work;
+    assert.deepEqual(s.sent, []);
+    assert.deepEqual(s.feedback, []);
+    assert.equal(s.view.pendingOpen, null);
+  }
+});
+test('a stale inbox failure cannot announce a missing message on a later visit', async () => {
+  const s = pending();
+  s.context.FM.core.bodyVisit = 2;
+  s.fail();
+  await s.work;
+  assert.deepEqual(s.sent, []);
+  assert.deepEqual(s.feedback, []);
+  assert.equal(s.refreshes(), 0);
+  assert.equal(s.view.pendingOpen, null);
+});
 test('a failed body read never dispatches or fabricates a message modal',async()=>{const s=pending();s.fail();await s.work;assert.equal(s.sent.length,0);assert.equal(s.feedback.length,1);assert.equal(s.refreshes(),1);assert.equal(s.context.FM.core.msgStash,null);});
 test('a delayed continuation beyond its original deadline never dispatches',async()=>{const s=pending();s.view.pendingOpen.until=Date.now()-1;s.land([['new-origin','22']]);await s.work;assert.equal(s.sent.length,0);assert.equal(s.feedback.length,1);});
 test('a definite native refusal refreshes the list and never retries the message action',async()=>{const s=pending();s.land([['new-origin','22']]);await s.work;s.reply('That element is no longer on screen. Refresh.');await Promise.resolve();assert.equal(s.sent.length,1);assert.equal(s.refreshes(),1);assert.equal(s.view.wantBody,false);assert.equal(s.context.FM.core.msgStash,null);assert.equal(s.view.opening,0);});
@@ -155,6 +334,61 @@ test('a completed message can cover one delayed opening notification only',()=>{
  s.view.focusBody();
  assert.equal(s.view.consumeOpenEvent(s.token),true);
  assert.equal(s.view.consumeOpenEvent(s.token),false);
+});
+
+test('repeated Escape during a pending close sends one request and keeps the search return',async()=>{
+ const s=searched(),sent=[];
+ let resolve;
+ s.context.FM.core.command=(url,reply)=>{
+  sent.push(url);
+  return new Promise(done=>{resolve=()=>{reply('');done();};});
+ };
+ const event={key:'Escape',preventDefault(){}};
+ assert.equal(s.view.key(event),true);
+ assert.equal(s.view.key({...event,repeat:true}),true);
+ assert.equal(s.view.key(event),true);
+ assert.deepEqual(sent,['/message/close']);
+ assert.equal(s.view.searchReturn.closing,true);
+ resolve();
+ await Promise.resolve();
+ assert.equal(s.view.searchReturn.closing,true);
+});
+
+test('an old close refusal cannot discard a new message search return',async()=>{
+ const s=searched();
+ let resolve;
+ s.context.FM.core.command=(url,reply)=>new Promise(done=>{resolve=()=>{reply('Unavailable');done();};});
+ s.view.close();
+ s.context.FMTOKEN='Other-inbox\x1fmsgview:open';
+ const next={key:'0|Other-inbox',query:'Next',closing:false};
+ s.view.searchReturn=next;
+ resolve();
+ await Promise.resolve();
+ assert.equal(s.view.searchReturn,next);
+});
+
+test('the explicit close button and Escape share a single outstanding request',async()=>{
+ const s=searched(),sent=[];
+ const start=source.indexOf('FM.core = {');
+ vm.runInNewContext(source.slice(start,source.indexOf('\n};',start)+3),s.context);
+ const core=s.context.FM.core;
+ const button={id:'close',hasAttribute:name=>name==='data-fm-message-view-id',matches:()=>true};
+ s.document.getElementById=()=>button;
+ let finish;
+ core.rememberNativeAction=()=>{};
+ core.refresh=()=>{};
+ core.command=(url,reply)=>new Promise(resolve=>{
+  sent.push(url);
+  finish=()=>{reply('Activated Close');resolve();};
+ });
+ const close=core.act('close');
+ s.view.close();
+ core.act('close');
+ assert.equal(sent.length,1);
+ assert.match(sent[0],/^\/activate\?id=close&screen=/);
+ finish();
+ await close;
+ assert.equal(s.view.closing,null);
 });
 
 test('a changed names revision or a close invalidates a delayed notification',()=>{

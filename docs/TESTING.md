@@ -1,5 +1,998 @@
 # FM27 Access testing
 
+## Published 0.12.0 installer qualification — 2026-12-31
+
+The local release checks passed 1,799 mod tests, seven script suites,
+141 installer tests, 304 Companion tests and nine distribution tests.
+The guide passed browser and axe checks in all 20 languages. The
+trusted main build 52962794784 and reviewed publication 52963729094 passed.
+
+All eight public downloads matched the selected artifact. The unchanged
+installer 1.0.6 found 0.12.0 first in the anonymous GitHub catalog, downloaded
+the mod and retrieved the canonical guide. It offered no engine update.
+Both the selected package and the online download passed isolated clean
+Steam installation and upgrade from 0.11.0. Each verified 259 receipt
+files. The upgrade preserved fixture saves, bookmarks and settings. The
+production guard and the interop freshness check passed on Steam 27314995.
+
+The six personal saves and 35 local source-deployment files matched their
+original hashes. The game and Companion were closed. Player installation
+is separate from these checks. The native tests below used the local Debug
+runtime. The public package was qualified in isolation.
+[Distribution record](DISTRIBUTION.md)
+
+## Additional native stability hour — December 31
+
+The final FMPedia pass covered all ten categories and 173 links.
+All twelve tested articles returned to the exact originating link
+in the same history slot. The game closed without saving. The six
+original saves, three archived checkpoints and 35 deployment files
+matched their hashes. The last full run passed 1,799 mod tests,
+seven script suites and 304 Companion tests. Release compilation
+passed with no warnings or errors.
+
+### Continue, inbox and controlled workloads
+
+Five rounds of the five medical tabs returned 1, 9, 2, 0 and 14
+rows. The empty state and the native action menus matched the
+selected group. The calendar header retained its season, 50 rows
+and focused fixture. Global search closed four times from Squad
+and once from Portal while preserving the history slot and opener.
+
+A delayed Continue under the exit dialog was refused. The old test
+expected a speech request on the new modal. The stale action was
+silent, the dialog stayed open and cancellation restored the same
+clock. A separate pair of requests from Portal was held while
+opening Squad. The first advanced the disposable career and the
+duplicate returned an empty reply. The game returned to Portal
+instead of the driver's expected Squad and showed 11 unread items
+on September 13 at 20:45. Alt+Backslash read the matching status.
+Opening the message and pressing Escape reached Messages with ten
+unread. These were in-memory changes only.
+
+Eight message-return checks and three axe scans passed, including
+a delayed body, a held native command, a cancelled pending open,
+the exact non-first message across Portal and Messages, and the
+next row after unread removal. The driver now follows the real
+pressed filter buttons. The calendar driver identifies the week by
+date and checks the full session date. Both revised scripts passed
+again in the running career.
+
+The controlled journey with seed 6201 used the initial client
+and completed 5,243 transitions and all 3,642 expected actions
+with 531 injected faults in 3,000.003 seconds. Seed 6203 used the
+corrected client and completed 2,365 transitions and all 1,634
+expected actions with 253 injected faults in 1,350.014 seconds.
+The dispatcher run at seed 6202 used 24 workers for 1,800.012
+seconds. All 1,316,352 expected executions completed. The test
+accounted for 163,632 timeouts, 165,960 stopped-queue rejections
+and 6,737 deliberate exceptions. No work remained pending. These
+controlled workloads overlapped each other and the native session.
+
+### Squad records, table navigation and tactical views
+
+The senior squad's native sorting moved Bukayo Saka between rows
+without changing his control ID. With the new body held, the game
+rebound the old display slot to Viktor Gyökeres. Both stale commands
+were refused. The current profile and lineup menus still worked.
+Back, delayed focus restoration, a neutral read and cancellation by
+Tab preserved the expected target. The initial sort, checked state
+and lineup assignments were restored. Eight checks and two axe scans
+passed.
+
+The native speech cursor entered the sixteenth and last column.
+Right stayed at the boundary. Left and Right, then Down and Up,
+returned to the original player and announcement. The driver used
+the actual table edge after its first attempt expected a further
+column. The database selection inverse and page return retained the
+original 50 rows. The attribute selector retained focus and all five
+options during its preceding commit's delayed refresh. Both tests
+passed two axe scans each.
+
+The tactics planner exposed 20 enabled and 11 disabled name-cell
+selectors. Three opened and cancelled with exact focus and Tab
+round trips. The four views each retained 31 player rows. The
+additional pitch tables accounted for the larger total row counts
+in the possession views. Both rounds through all four views passed
+axe and restored Overview.
+
+### Complete navigator repeat and conditional controls
+
+The two focus fixes were present in module
+`b09241db-b64f-4921-b33b-0f5a9abc697a`. The live pass took 643.603
+seconds and matched all 173 tree entries and all 143 enabled destination
+and context pairs in order. The pages contained 12,330 controls,
+including 602 disabled, 245 tables and 3,316 rows. All 11,989 native
+registrations were coherent. All 5,443 availability comparisons
+agreed. No duplicate IDs, generic selection names, axe violations,
+browser errors or failed requests were recorded.
+
+Visible counts depend on the actual window. The Portal showed 41
+messages. The competition list passed through all 80 items in five
+forward and five reverse steps with overlapping windows. The mentoring
+group was initially unselected. Selecting Criadores exposed the three
+players and all six directed influence values. Back from Saka's
+profile restored the table and original link. The senior squad
+matched the first complete ratings read after entering from Portal and
+Agenda, including the second run with fourfold browser CPU throttling.
+The senior, under-21 and under-18 tables contained 31, 27 and 21 rows.
+Four overlapping body reads and first/last selection commands restored
+every original senior row and focus. Three axe scans passed.
+
+The September 21 training week and session commands refused after the
+native October rebind, including while the replacement body was held.
+The old IDs were unknown after delivery. The October picker cancelled
+with exact focus. The September return restored every original cell and
+both date-scoped commands. The session used the full date 2026-09-21
+instead of the driver's old day-only expectation. Four checks and
+three scans passed.
+
+Six controlled transport refusals covered the navigation, Continue,
+Quick Save, bookmark, navigator destination and context menu paths.
+Each sent one request. Actual Messages and Portal navigation recovered
+without unexpected failures. The standalone reconnect check requires
+the loopback fixture from events.ps1. That fixture completed the startup
+retry and reconnect, restored focus and released every connection.
+The other controlled checks included command ownership, dropdowns,
+calendar, selections, forms, recovery and the client browser suite.
+
+### History, paging and diagnostic reads
+
+The September 12 Arsenal copy opened on Portal at 17:15. Back and
+Forward passed through the keyboard, native buttons and held replies.
+The inbox message returned to its exact row. Both stale pager requests
+were refused after leaving Messages. The current pager still worked
+in both directions. The database passed 40 page turns across the
+first two of four pages, with 50 rows each time, no browser errors
+and no failed requests. Observed action and settling time ranged
+from 2,033 to 3,964 ms. A diagnostic read retained 40 command handles,
+45 value registrations, the open language menu and its focus. Tactics
+retained its pitch state. The two diagnostic scans passed.
+
+On module `b09241db-b64f-4921-b33b-0f5a9abc697a`, the opposing
+shortcut was tested with the genuine parent body held in transport.
+Previously, Forward during a pending Back raised a screen-change
+warning and sent no request. After the fix, General, Training and
+Calendar each restored the selected tab, original rows and exact
+focus with one Forward request. The inverse returned to Portal with
+one Back request using both the shortcut and the enabled Back button.
+The original Forward button was disabled on the last Agenda entry.
+Tab cancelled an undispatched Forward and preserved the newly chosen
+navigator focus. All six scans passed. The driver used the live
+senior Agenda context instead of the previous career's identifier.
+
+The controlled tests cover cancellation, a changed owner, a different
+index, a second visit, a new screen event and repeated direction. The
+1,799 mod tests, seven script suites, 304 Companion tests, full client
+browser check and Release compilation passed.
+
+### Main menu, file browser and profile creation
+
+Steam 27314995, Portuguese, Debug with developer tools. The cold
+MainMenu passed axe. The Local and Cloud save sources agreed with
+their native selections, the empty Cloud result and available space
+matched the game, and Local listed all six original saves and the
+disposable copy. The driver used the current save hashes after the
+historical inventory was missing. Closing restored the exact opener.
+
+The recent career description had 86 characters. The test originally
+assumed an inline caption even beyond the 85-character limit. The
+corrected check confirmed the full native description through Alt+I.
+All six menu labels, the open More menu, section titles, the return
+from the new-career entry and two axe scans passed.
+
+On module `7e8d53b8-7c30-4388-834a-3ac6bd15433b`, opening the
+optional name fields moved focus from the disappearing button to
+Middle Name. Before the fix it returned to the page heading twice.
+The two original fields retained their identities and values. Tab
+and Shift+Tab reached the preferred first name and returned to Middle
+Name. A separate run held the actual body response. Shift+Tab to
+Surname retained that new focus after delivery. Both scans passed.
+The new profile was cancelled. The 1,799 mod tests, seven script
+suites, 303 Companion tests and Release compilation passed.
+
+## Native stability follow-up — Arsenal, September 12
+
+### Portal card focus and final checks
+
+The first Data Hub to Player Database swap left focus on the document
+body. The native slot retained its identity and the driver restored the
+original card. Module `a82d79f8-bf83-4c58-9251-96f0823312cd` now
+focuses the rebuilt selector if it still owns the action. The client
+test covers a user moving focus before acknowledgement.
+
+All 26 alternatives in the 27-option menu replaced the same slot.
+Each retained its own title, native content, selected value on reopening
+and exact focus after selection and cancellation. The original Data Hub
+card matched its native snapshot after restoration. All 28 axe scans
+passed. FMPedia Training returned from Mentoring to its exact link.
+
+The inbox driver expected an obsolete tab. It now uses the actual
+Tudo button and its pressed state. The 41-row window, the 20-row
+older window and return to the newest message passed three axe scans.
+The native record bindings agreed. An evicted message command was
+refused without changing the reading pane.
+
+The last build passed 1,799 mod tests, seven script suites, 302 Companion
+tests and Release compilation with zero warnings or errors. The final
+controlled client at seed 6101 completed 318 transitions and all 214
+expected actions with 38 injected faults in 180.005 seconds.
+
+### Navigator and browser regression before the Portal card fix
+
+Steam 27314995, Portuguese, local Debug with developer tools, module
+`e5b5228b-e42b-40e5-bcd8-a608a48a10dc`. The final pass matched
+all 173 tree entries and revisited the same 143 enabled destination
+and context pairs in order. The captures contained 12,420 controls,
+including 602 disabled controls, 246 tables and 3,288 rows. All 12,079
+registrations and 5,567 native availability comparisons agreed. Every
+route passed its axe scan. No duplicate IDs, generic Select actions,
+browser errors or failed requests were reported.
+
+Portal showed ten message rows at the start of this pass and 41 on
+a subsequent visit. The older window contained 20 rows. All 20 shared
+message IDs retained their controls. Returning to the native start
+restored the original first message in a 15-row window. The counts
+describe visible windows, which can vary between visits. Three axe
+scans passed across this round trip.
+
+The controlled browser journey on this client at seed 6099 ran
+for 900.014 seconds. It completed 1,585 transitions and all 1,093
+expected actions with 168 injected faults. This revision passed
+1,799 mod tests, seven PowerShell suites, 301 Companion tests, 141
+installer tests and nine distribution checks. Release compiled with
+zero warnings and errors. Native navigation and the controlled
+workloads overlapped.
+
+### Advice settings and message search
+
+On module `b7e5848e-6c5e-4f68-a03a-095eb0371a29`, the four report
+frequency menus and eight advisor menus retained their values and exact
+focus after cancellation. Two frequency edits and one youth advisor
+change passed individual Undo and Redo steps. Reset restored all rows
+and reopening the settings confirmed the original values. Five checks
+and two axe scans passed.
+
+The inbox search kept the query and caret during a neutral refresh.
+Close and Escape returned to the exact older message found by searching
+its body. Clearing the query restored the list. Tab cancelled a delayed
+focus transfer and Close returned to the search opener. Five checks
+and four axe scans passed. Neither run submitted a save or advanced time.
+
+### FMPedia and navigator regression
+
+The original FMPedia Back left focus on its toolbar when an article
+changed within the same history slot. All ten categories exposed 173
+related links. The first article in every category and the two remaining
+training articles returned to their exact links. Forward and a second
+Back also passed on Mentoring. The client test covers ambiguous links,
+other history slots, later focus and expired returns. Both Credits pages
+and their inverse retained the original text.
+
+The complete navigator pass on module
+`43e976e3-55f1-4e6f-95ac-1a06f8b5730a` matched all 173 native tree
+entries and 143 enabled destination and context pairs. All 12,464
+controls and 246 tables were inventoried, with 12,123 registrations
+and 5,598 availability comparisons. All 143 native observations were
+coherent. There were no duplicate IDs, generic Select actions, axe
+violations or request failures. The original sweep had 361 generic
+selectors. These counts describe the visible pages, including repeated
+controls on different routes. The controlled browser journey at seed
+6088 completed 4,200 transitions, 2,916 expected actions and 443
+injected faults in 2,400.011 seconds.
+
+### Installer regression checks
+
+The standalone refresh test used 1.0.6 as a future update after the
+engine itself reached 1.0.6. The test now derives the next patch from
+the actual engine and separately checks the current version. All eleven
+scenarios passed. Two simultaneous fixture builds initially contended
+for the same installer output. Sequential runs passed the localization
+and refresh checks. Discovery, update rollback and recovery UI passed,
+along with 141 installer tests and nine distribution tests.
+
+### Preferences and controller mapping
+
+The career's Preferences page passed all eleven detailed categories,
+16 menu cancellations, the return to Quick and Close. The original
+controls and values matched. Training frequency and the initial Training
+page now have their own native section names. Their six and seven options
+respectively returned to the correct control.
+
+The navigation menu previously stopped at its second item. Its first
+item announced only the default marker. The two stick menus and sixteen
+button menus now identify their actual icons. All 260 option positions,
+the default markers, selected indices, original mappings and exact
+Escape returns passed. The selected numeric values matched the native
+write-back bindings. The read-only test used the original Portuguese
+career settings. The 1,799 mod checks, seven script suites, 300 Companion
+tests and Release passed.
+
+### Hall of Fame and game status
+
+World, continent, nation and nationality were checked under All, Men
+and Women. The 142 ranking rows across those twelve views used their
+own rank and manager instead of the generic Select label. Eight
+populated lists passed selection and inverse with the original honours
+restored. Two single-entry lists and two empty women's lists passed.
+The Guardiola profile returned to its exact link. Fourteen axe checks,
+1,799 mod checks, seven script suites, 300 Companion tests and Release
+passed. The offline Game Status manager and details tabs returned to
+the original controls and administrator availability.
+
+### League editor in an active career
+
+The FM Menu opened the men's and women's league lists. Four men's
+rows and one women's row retained their country and division links,
+both selectors and their removal states. The English men's removal was
+disabled with its Premier League reason. The English women's action
+was available. All ten row menus returned to their own controls.
+The five continental folders exposed 59 choices and closed with their
+original focus. The Spain draft changed from playable to view only.
+Undo restored the exact original settings and 40,500 players. The
+confirmation remained unsubmitted. Six axe checks, 1,799 mod checks,
+seven script suites, 300 Companion tests and the Release build passed.
+
+### Match detail settings
+
+The native match detail screen initially exposed 67 selectors with five
+distinct names. Each setting now announces its own subject and value.
+The nine groups contained 144 competitions, including entries without
+a profile link. The test compared all their captions and values with the
+native rows, checked both bulk selectors and the nine group selectors,
+and returned to the initial 67 controls. Five menus per visit opened
+and closed with Escape and exact focus. Ten axe checks passed. No setting
+was applied. The full 1,799 mod checks, seven script suites, 300 Companion
+tests and the Release build passed.
+
+The controlled dispatcher run at seed 6077 completed 3,600.011 seconds
+with 32 workers, 3,476,160 of 3,476,160 expected executions and zero
+pending operations.
+
+### News return, global search and recruitment
+
+Four world news articles matched their native opening descriptions and
+returned to their original controls. The two news headings survived
+neutral refresh with their story groups intact. The Libertadores report
+returned to its exact link in the article. Closing that article then
+landed on Portal at the NewsAroundTheWorldSite history slot, through
+both Close and Alt+[. The explicit return action reopened the world
+news page at the same slot and restored the original story focus. Direct
+Close and ordinary visits to For You, the news home and Portal had no
+extra action. The match report and article retain their own native values.
+For COR against FLA the away xG was 2.26 in the report and 2.25 in the
+article. Depay's ratings were 8.07 and 8.10 respectively.
+
+The native search overlay closed four times on the squad page and once
+on Portal. Back, Escape and Alt+[ preserved their original history slots
+and focus. Ordinary navigation advanced the history as expected.
+Four recruitment pages contained 50, 50, 50 and 43 rows. All 193
+effectiveness cells reported unknown. The 118 realized native gauges
+checked at their actual indices agreed. The unscouted profile kept the
+scouting action, no visible stars and the unknown values after Back.
+The 1,799 mod checks, seven script suites, 300 Companion tests and
+Release build passed.
+
+### Native bookmarks and club navigation
+
+The game applied the Suggested filter and showed six rows while the
+Companion reported an unconfirmed selection. The native index cleared
+after the event. The fixed reader verified all five filters, including
+the inverse to All. Suggested, Club, Recruitment and Squad showed 6,
+3, 8 and 2 entries. Two overlapping windows exposed 32 distinct native
+records. All five pinned destinations matched their native IDs, and
+reopening retained the exact bar. The test covered the native tabs,
+keyboard movement, menu cancellation and Alt+1 without editing pins.
+Seven axe checks, 1,799 mod checks, seven script suites, 300 Companion
+tests and Release passed.
+
+The club history link opened Arsenal. Four trips to Sunderland via SUN
+and back alternated Enter and Alt+[. Each restored the exact source
+control and original history slot. Three axe checks passed.
+
+### Club history and staff roles
+
+The linked Arteta report originally exposed 19 generic Select radios.
+The three management, seven coaching, seven scouting and two medical
+choices now match their own native role and rating. Selecting and
+restoring a role in each category passed with the original focus and
+all gauge values. Back returned to the manager's history row. Four
+history cards returned to their exact origins. Six full destinations,
+including the empty best eleven, passed. Eleven axe checks, all 1,799
+mod checks, seven script suites, 300 Companion tests and Release passed.
+
+The staff overview's workload button announced all four counts. The
+assignment table footer matched the nine native areas with five medium
+and four light workloads. Two coach selections and the inverse preserved
+all 144 uniquely named assignment checkboxes and their states. The
+assignment card and Back passed with the original workload summary.
+
+### Mentoring groups
+
+The original Arsenal youth diagram exposed three players and six directed
+scores. The player controls were present but the matrix disappeared when
+the arrow reader reached the deeper portrait and flag branches. After the
+fix, the 24-candidate editor, group creation, profile return, cancelled
+edit, confirmed replacement and reopening passed. Deletion restored the
+original empty youth list. Cancelling the initial creation editor leaves
+an empty group in the game. That separate test group was also removed.
+
+The senior Criadores group was already present. The test selected it
+without editing it. Saka and Ødegaard each had significant influence on
+Dowman. The four other directions showed none. All six values matched the
+native arrows and legend. Each of the three profile links returned to its
+own row. Six axe checks passed. All 18 matrix cases, 1,799 mod checks,
+seven script suites, 300 Companion tests and the Release build passed.
+
+### Search, tactical effectiveness and career controls
+
+The delayed player database returned 193 results across four pages.
+Page selection, clearing, global selection and clearing again passed
+with the original focus. The search test now records the existing rule
+before adding a Corners condition. Presets, keyboard steps and their
+inverses passed. Reopening after Cancel confirmed the original enabled
+transfer status rule, operator and listed value. Three axe checks passed.
+
+Each of the five tactical summary actions opened the same 17 factors.
+The detail view adds the native description Bom to the overall score of
+58 out of 100. The test checks the numeric summary and the complete
+native detail separately. Five player tables matched all 55 gauge values.
+The first and last individual links, the native team-view reset, Back
+and the subsequent keyboard move passed. Eight axe checks passed.
+
+Four league statistics categories exposed 92 choices. The average rating
+and goals tables each showed 50 players. Profile return, filter Escape
+and the inverse metric passed three axe checks. The squad test checked
+first and last player selection and its inverse while the 31-row body
+refreshed. All five medical risk views returned 1, 9, 2, 0 and 14 rows
+on each of five rounds, including the empty Normal view.
+
+All 13 financial destinations passed 15 axe checks. Six budget and
+spending values matched their native sources, including the weekly
+units. Three visible progress bars had their own contexts. Escape
+returned to each of three customization controls. Cancelling the keyboard
+budget draft preserved all six amounts. The three holiday modes and the
+date picker passed with the original selection and career date restored.
+No holiday started.
+
+Eight Portal metrics matched the Data Hub values. Five radar summaries,
+two player charts, an expanded defenders' physical performance chart
+and the linked player report passed four axe checks. Back restored the
+exact chart point. The controlled browser journey at seed 6055 ran for
+3,600.014 seconds with 6,318 transitions, 4,446 expected actions and
+637 injected faults.
+
+### Competition navigation and award history
+
+All 68 enabled navigation paths across the Premier League, Champions
+League, FA Cup, Carabao Cup and Community Shield passed 136 axe checks
+and 68 exact returns. This included 19 native panels and 184 tables at
+the destinations. The native return can rebuild a binding. The test
+compares the actual history slot and panel with the original focus.
+
+The season preview, two award lists and five ranking views contained
+370 generic selectors. The corrected names were unique within each table.
+All cells, links, checked states and groups matched their initial captures.
+The Premier League preview selected Man City. The 2024–2025 Mohamed Salah
+award and its inverse to 2025–2026 Bruno Fernandes confirmed the complete
+names and retained focus after the game scrolled to the selected rows.
+The 50-row first page, 30-row final page and return matched all 80 seasons.
+The ranking selection confirmed Serie A and Italy. The 1,799 mod checks,
+seven script suites, 300 Companion tests and Release build passed.
+
+The controlled 24-worker dispatcher workload at seed 6066 ran for
+3,600.021 seconds with 2,627,016 of 2,627,016 expected executions and
+zero pending operations.
+
+### World navigation and site fixtures
+
+Ten destinations opened from the retained World tree and returned to
+the exact Portal dropdown. Twenty axe checks passed. Both Chelsea
+routes showed the corresponding competition in the native header and
+content. The other clubs were F.C. Andorra, Dijon Football Côte-d'Or
+and Blu-neri Milano. Europa, Portugal, the Brazilian men's team,
+the Portuguese women's team and BWSL also passed.
+
+The national headers contained three Brazilian and four Portuguese
+fixtures. The BWSL header showed 24 rows, ten completed with scores and
+14 with kickoff times. Both scroll arrows were native list commands,
+separate from history. Their keyboard activations kept the full set of
+rows. The London City 1–2 Man Utd match link opened the actual report
+and Back restored the exact link and all 24 rows. All 1,799 mod checks,
+seven script suites, 300 Companion tests and Release compilation passed.
+
+### Returning from a view submenu
+
+The native folder callback advanced the internal index to the folder
+even though the visible view and table remained unchanged. After
+returning with Left and Escape, the transfer centre reported 5 of 5
+instead of 1 of 5, senior and under-21 Reports reported 12 of 21
+instead of 9 of 21, and Tactics reported 5 of 10 instead of 1 of 10.
+The four native cases now retain their captions, counts, table headers
+and exact focus, and reopen on the current leaf. A real change to
+Aptidão física and its inverse restored the tactics columns. Tab reached
+Filtrar and Shift+Tab returned to the original view control. The 1,799
+C# checks, seven script suites, 300 Companion tests and Release build passed.
+
+### Dropdowns and row selectors
+
+The native navigator pass opened and cancelled 959 enabled ordinary
+dropdowns in 143 destinations. Every origin regained focus. Two complete
+World trees from Portal and Messages agreed across 758 submenus and
+2,613 options each. Another 139 World roots opened and closed with the
+same options. The run visited 2,073 nested folders in total. Only the
+verified shared navigation descendants used retained evidence. No leaf
+selection went through the dropdown command. All 117 squad pickers
+retained their closed value.
+
+Seventeen destination and context pairs had 361 radios named Select.
+The corrected names identify the native player, staff member, manager,
+vacancy, role or formation on the same row. The comparison retained every
+row's values, links, selected state and radio group. Both Tactics entries
+still named their three empty form links. The native selection reply now
+includes the same name, including the club and vacancy when switching and
+restoring job listings. The 1,792 C# checks, seven script suites, 300
+Companion tests and Release build passed.
+
+A separate hour of simulated dispatcher traffic with 16 workers verified
+1,781,888 expected executions and zero pending work at seed 6033. The
+one-hour browser journey at seed 6044 covered 6,264 transitions, 4,349
+expected actions and 612 injected faults. Both ran alongside native tests.
+
+### Additional tab and training checks
+
+Another 13 destinations passed 58 tab activations and 71 checks of
+focus, control names, identifiers and axe results. The additional tab
+sweeps now cover 50 multi-tab destination and context pairs with 220
+activations. The single-tab management statistics and FPF views passed
+their initial checks too.
+
+The native training calendar passed ten axe checks across six scenarios
+including all five schedule categories, Escape with exact return focus,
+and the unsent editor. The edit test now targets the unique unmodified
+week starting on September 21. The earlier week already had an override.
+Both the weekly preset and an independent single-session trial exposed
+the same change after Limpar. The individual edit to Construção and its
+inverse restored all 35 days before clearing the override. Clearing
+disabled the button and changed two passing sessions to pressing
+intensity on September 21 and 23. The native SIText confirmed the
+displayed values. The exact restoration assertion remains in place.
+Each reload of the untouched test file restored the full calendar.
+
+### Instant Result and a shootout in the same cup round
+
+Cancelling Instant Result at 3:32 briefly exposed the match before the
+preferences card returned. Both the default and a changed plan now return
+to the original control. The nine plan choices were read. One confirmation
+with Jogar para ganhar finished the second disposable Walsall match 0–4.
+The intervening match view, a different match, expiry and later input
+were covered by a client history regression.
+
+The news table listed all 22 Swansea and Aston Villa shootout takers as
+goalscorers. The fixture now shows Vipotnik at 14 minutes and Manzambi
+at 19 minutes in the scoring column. The two ordered lists show nine
+of eleven and ten of eleven, with the three misses in the right positions.
+All entries matched the actual icons, the news article and the past match
+report. The report and its expanded card each had 24 distinct incident
+names, including the 22 attempts at 90+4. The five fixtures and ten club
+actions remained available.
+
+The historical chart and both shot maps agreed on 8 and 6 shots with
+0.32 and 0.66 xG. The report showed 12 and 8 with 0.52 and 0.78.
+The chart retained its existing discrepancy notice. The sampled pages
+passed axe. The first new tests needed the native null cases and test
+document stubs. After correction, 1,792 C# cases, seven script suites,
+300 client cases, nine controlled checks and Release compilation passed.
+
+### Second Walsall entry and sound settings
+
+Reloading W repeated the 20:00 team selection, both reserve replacements
+and the team news. During the entrance, the live shirt numbers in the
+pitch matched the eleven names in each team roster. Both tables matched
+all 22 positions and marked Connolly and Rüdiger as captains. A brief
+empty frame occurred as the animation switched clubs. Both settled tables
+passed axe. The kickoff was followed by a pause at 0:04.
+
+The sound settings page exposed 23 previews, six volume controls and
+two switches. Three preview commands were exercised. Both Escape and
+Enter on Close now restore the exact original control in Preferences.
+The sound settings readback remained identical. The established resume
+behavior was checked and Alt+P paused the game again. The audio graph
+test processed 512,000 frames and 14,000 events. The 1,785 C# cases,
+seven script suites, 299 client tests and Release compilation passed.
+
+The mixed journey seed 6022 finished at 3,600.007 seconds on the client
+from 96a22f5. All 4,430 expected actions occurred across 6,325 transitions,
+including 649 injected faults. The independent 16-worker dispatcher run
+started with seed 6033. Both runs overlap native work.
+
+### September 16, 21:45, post-match messages
+
+The six unread items and the match report all returned to their own
+inbox rows. The native count reached zero. The Salmon fitness report,
+the eight rest options and the empty injury history opened. The rest
+menu was cancelled. Saka's praise conversation returned to Messages.
+The player acknowledged the praise and the response action disappeared.
+The in-memory changes followed the separate X save.
+
+The Bolton draw now identifies all 16 badges and eight fixture actions.
+The Arsenal–Bolton link reached the fourth round. Back restored that
+exact button and Escape returned to the draw message. The prize-money
+card previously labelled every graph with its subject. The four captions
+now match the balance, projections, income and expenses headings. The
+graphs kept 2, 32, 2 and 2 points. The income and expenditure tables kept
+17 and 21 rows, with eight separate sort names. Each Total sort changed
+only its own table in both directions. The first expenses test expected
+the initial unsorted order after two presses. The actual cycle alternates
+descending and ascending. The corrected inverse passed. The table and
+inbox checks, axe, 1,785 C# cases, seven script suites, 299 client cases
+and Release compilation passed.
+
+### Final team talk and quick interview
+
+The final talk showed 20 reactions after the assistant's advice. The
+game enabled 16 players and disabled four. The interview moved from
+the comeback to a question about Viktor Gyökeres and focused its text.
+His name opened the player report. The history shortcut returned to the
+question, but the report had no Back button. Its hidden toolbar repeatedly
+requested a refresh and exposed a paging action that could not realise
+any of the eight hidden tabs.
+
+The report now offers one Back action. Returning with Enter in the same
+client restored the exact player link and question. The hidden tab paging
+action disappeared. The technical, set-piece, mental and physical sort
+buttons identify their group and passed both sort directions on 10, 4,
+14 and 8 attributes. The second answer opened the news, the press link
+opened the competition site, and the ribbon returned to Messages.
+The views passed axe. The 1,785 C# cases, seven script suites, 299 JS
+cases and Release build passed.
+
+### Walsall away, full time
+
+The second half reached the native report at 1–3. The monitor logged
+61 samples and ten clean axe scans, with no duplicate IDs or request
+failures. The match showed replays, restored the score after each replay
+and displayed five added minutes. The report and expanded events agreed
+on four goals and five bookings, including Ahui at 90+5. The live shortcut
+listed the four players still on the pitch with a booking. Crew had left
+the field. The xG card showed 41 shots, 13 and 28, with totals of 1.00
+and 3.54. The two club profiles, statistics, momentum, xG and latest
+results cards all opened and returned to the report.
+
+The full-time formation test initially expected the goalkeeper's role to
+change. Ward retained GRC while the outfield roles and positions changed.
+The corrected check compares all roles and verifies both original teams
+after the inverse. The latest results view reported a failed selection
+after the game had switched to Detalhado. The popup called it Detalhes.
+Both directions now confirm, retain the original anchor and show five
+results. The detailed view includes all four scorers in the Walsall row.
+
+Selecting September 9 left all five September 16 fixtures on screen.
+The picker, round date and all five native references were checked.
+The card now announces September 16 when those dates differ. Selecting
+September 16 removes the warning even when the picker includes a time.
+The first test attempt passed integers to nullable double parameters.
+After correcting the test data types, 1,785 C# cases, seven script suites,
+299 client tests, the formation check and Release compilation passed.
+
+### Walsall away, interval
+
+At 45:00 the EFL ribbon and team talk both repeated the loose score
+under the live heading. Each now reads WAL 1–0 ARS once. The expanded
+event card matched the report's three rows and retained the three native
+actions and both club links. Enter on the 19th-minute goal reached the
+game's incident command. The name included Sprangler and Crew's assist.
+Connolly and Hincapié had separate yellow cards for the correct teams.
+The score remained 1–0 after closing the card.
+
+The momentum chart had nine periods and the xG chart had 15 shots.
+The momentum card displayed 0–0 in its native header while the match,
+events and xG card showed 1–0. The Companion now announces that difference
+and keeps both figures. Both statistics tabs and the return to the interval
+passed. After the assistant's recommended talk, bulk selection covered
+11 starters only. Defence, midfield, forwards and individual selected
+5, 5, 1 and 0 respectively. The individual check and clear passed. The
+four remaining reserves and five replaced players stayed disabled.
+The tested pages passed axe. The 1,775 C# cases, seven script suites,
+299 client cases and Release compilation passed.
+
+At 8:10 the quick card accepted Salmon for Konsa. Edit pending changes
+opened Tactics, where Madueke replaced Tzolis. The engine recorded both
+at slice 2002. At 9:15 the score was 0–0, the allowance was 0/5 and one
+stoppage remained. A sixth request opened the native refusal in 153 ms.
+The queued Alt+P sent no playback request. Merino stayed on the pitch.
+Both dugout formation selectors cycled through the two phases and the
+player statistics. All three viewer modes returned to their original
+state. The team and individual orders, group selectors, individual
+adjustments and expanded advice menu passed their keyboard checks.
+
+The eight-producer dispatcher completed 3,600.025 seconds, 164,366
+rounds and 1,050,592 of 1,050,592 expected calls with zero pending.
+The next mixed browser run initially failed to compile its fixture
+because the test model lacked the advice flag and description parameter.
+Updating both stubs restored the fixture and the calendar browser run.
+
+The expanded xG and momentum cards had exposed the chart labels with
+no data table. The Walsall match at 8:10 showed the same two shots
+as the compact view, 0.04 and 0.02 for Arsenal. Both current periods
+matched the compact values of 0.65 and 1.00. Full cards used the club
+names. Closing each card restored focus and the original compact data.
+The club profiles, match statistics and return actions also passed.
+
+The match opposition editor had 100 controls across 20 player rows
+and 96 across 24 positions. All names now match their native row.
+The two tabs retained their controls on return. James Connolly's
+pressing menu opened and cancelled with focus. Always changed only
+that field. The inverse restored all 100 values. The position and
+player switch worked in both directions. Declining the discard retained
+the editor. Confirming discard returned to the match at 8:10.
+The 1,775 mod tests, seven script suites, 299 Companion tests, full
+client and dropdown fixtures, Release and both hash checks passed.
+
+The match set-piece view paired all ten attacking markers with their
+own numbered slots. Switching sides changed the taker from Rice to
+Saka. The original ten pairs returned on the inverse. The defensive
+preview included the keeper and all ten outfield players. Wide free
+kicks and defensive-third throw-ins each exposed ten pairs. The corner
+taker card, both scenarios, both sides and the preview toggle passed.
+The native corner view returned with confirmation still disabled.
+
+Match penalties originally selected 20 rows, including two disabled
+takers. All 20 position actions now identify the player. Select all
+checked only the 18 available rows. Clearing restored zero. Moving
+Saka to first and back retained his focus and announced both new
+positions. Removing him focused Gyökeres. Removing the final taker
+focused his newly enabled squad checkbox. Both were added again in
+their original order. Cancel returned to the paused match at 8:10.
+The 35 controlled bulk cases, 1,775 mod tests, seven script suites,
+299 Companion tests, pitch checks and Release compilation passed.
+
+At 6:43 the quick card refused White for Aarons with a changed-player
+message. The nine incoming identities were readable. Both the registered
+card and its original slot lacked an identity because the match used
+playerInfo. With the corrected binding the 1,300 ms delayed request
+selected Aarons once. The pending notice and edit and cancel commands
+appeared. Cancel restored White. A 750 ms delay on the menu and submenu
+preserved keyboard replay and skipped the disabled allowance header.
+
+Tactics accepted Aarons for White at 500 ms and Rice for Gómez at
+1,700 ms. Repeated Enter and Escape did not replay the commands.
+Confirm Changes waited for the second selection. The quick substitution
+of Saka for Dowman then held Alt+P until the single 1,800 ms delayed
+selection completed. The engine recorded the exact three pairs at slice
+1780. At 8:10 the allowance was 2/5 and the pending notice had cleared.
+The speech endpoint received the selection, resume and pause messages.
+All 20 picker labels matched their players in the four Tactics views.
+Five later axe scans, 36 controlled outcomes, 1,775 mod tests, seven
+script suites, 299 Companion tests, pitch checks and Release passed.
+
+The pre-match interview covered three questions and the final reply.
+Four linked cards opened from the questions and returned exact focus.
+The additional actions expanded and collapsed. Both EFL lineup
+animations showed shirt numbers apart from the player list. The
+match started automatically. Alt+P paused Walsall against Arsenal at
+6:43. The score, ratings, condition, body language, attendance, crowd,
+possession and distance shortcuts returned native values. All 12
+requests including the unassigned Alt+6 reached the speech endpoint.
+The match controller and preferences returned focus to their controls.
+
+All five Stats tabs switched with focus and clean axe checks. The
+compact live table reported its native unavailable state. Its full
+card showed 16 cup ties, including five enabled V links. All 16
+score controls now identify both clubs and retain their availability.
+The second-round menu and inverse returned to the third round. The
+Liverpool link reached the fixture table with five live scores, no
+observation menus and the match's own View button. The new Back
+control restored the originating live table button at 6:43. The
+1,775 mod tests, seven script suites, 299 Companion tests, navigation
+run and Release build passed.
+
+The pre-match talk initially showed two bulk actions above a disabled
+roster. The table and its enclosing gate were disabled despite Many
+selection mode. The actions disappeared after reload. The assistant's
+recommended talk enabled the 11 starters. Before the range correction,
+Select all checked all 20 players, including nine disabled substitutes.
+Clear selection restored zero. The corrected command selected only the
+11 enabled starters, revealed the three native choices and cleared to
+zero. Kepa's individual selector and its inverse passed. The defenders,
+midfielders and forwards selected five, five and one respectively.
+Individual restored an empty selection. The browser briefly reported
+items 1 to 0 while loading the answers. The new message gave the correct
+count for one and three pending items before the choices arrived.
+
+Seven additional cases in the bulk-selection fixture verified the
+disabled table, stale action, contiguous starter and middle ranges,
+gaps, pending rows and an empty eligible set. The 1,775 mod tests,
+seven script suites, 299 Companion tests, full browser fixture and
+Release build passed. All six original saves and 35 files verified.
+
+The Walsall match selection warning named White, Rüdiger and the
+acting captain. Declining retained the revised bench. Accepting
+reached the warm-up and Team News. The home and away lists reversed
+the shirt and name order. The four new tables matched every native
+pair across 11 starters and nine reserves per club. The captain markers
+identified James Connolly and Antonio Rüdiger. The opposition formation,
+team headings and both player report actions remained available. Closing
+the reports for Ryan Leak and Rico Browne restored the correct button
+and all 40 pairs. Five axe scans, 1,775 mod tests, seven script suites,
+299 Companion tests, the pitch and navigation checks and Release passed.
+
+In pre-match Team Selection, the native validation dialog named Emerson
+Nwaneri and Saurap Sampang as already used elsewhere that day. The
+original overview had nine numbered menus and 17 identical Choose
+menus. All 26 now identify their own player and position. Five menus
+opened and cancelled with exact focus. Selecting Saka for S6 and Rice
+for S9 removed the two ineligible players. All 11 starters remained
+in place. A further S6 exchange with Ødegaard and its inverse restored
+Saka. The committed field followed the established focus and blur
+sequence. The four views then showed 24, 24, 24 and 48 slot controls
+for 35 players. Each name matched its row. Both phase menus opened
+and cancelled independently. Five axe scans on the final module,
+1,775 mod tests, seven script suites, 299 Companion tests, the dropdown
+and table browser runs and Release compilation passed.
+
+The controlled journey on client 97dd200, seed 6011, completed
+3,600.011 seconds, 6,272 transitions and 4,373 of 4,373 expected
+actions with 656 injected faults. This ran alongside live exploration.
+
+The Carabao Cup on September 16 used a different fixture list from the
+ordinary competition screen. The five upcoming matches had appeared
+as plain expandable labels. The table now retains all ten club links,
+five kickoff times and four observation menus. Opening and cancelling
+each menu restored its focus. The roundup tab and return also retained
+focus. The eight ties in the phase card had 16 generic badge actions
+and eight score links. All 40 controls now identify the correct teams.
+The Walsall and Arsenal badges opened League Two and the Premier League.
+The Bournemouth 2–1 Southampton score opened the match report. Back
+restored the exact origin each time. Four axe scans, 1,775 mod tests,
+seven script suites, 299 Companion tests and the Release build passed.
+
+On Steam 27314995, the Portuguese disposable career opened all 143
+enabled navigator destination and context pairs from 173 tree entries.
+The original 0.11.0 Debug client recorded 12,330 controls and 241 tables.
+Each destination passed axe, unique-ID and command registration checks.
+The sweep inspected the initial view of each destination. Individual tab
+and command results require separate tests.
+
+The agent offers card had 40 identical Delete buttons and 165 headings.
+After the change, all 40 action names matched their own native player
+reference. All 160 value captions remained readable. The five remaining
+headings and unchanged controls passed axe. Enter discarded only Pau
+Navarro from the in-memory career. The old ID returned Unknown element.
+Reloading the disposable checkpoint restored the original 40 offers.
+
+The calendar originally reported a 0–0 win against Coventry. The match
+report confirmed a 0–0 draw. Four native scroll sequences showed the
+previous win badge with zero pending cells, then the draw badge on the
+following frame. The revised client passed six rereads and both page
+directions, with 12 played and 38 upcoming matches on page one and four
+more upcoming on page two. Disabling Premier League, UEFA Champions
+League and Carabao Cup left seven played fixtures. Restoring the three
+filters restored the exact first page, the Walsall selection and filter
+button focus. The live message pager also refused stale commands and
+restored the original newest message. Its test now reads the current
+pressed button as well as the earlier tab form of the All filter.
+
+In the September 16 unread list, three closes initially left focus on
+the document body. The pressed Unread filter had already removed the
+message before a second filter action interrupted the return. After the
+change, 11 consecutive closes preserved the expected subject or the
+empty filter, including first, middle and last positions. All reopened
+the full inbox. The 299 Companion tests, inbox and Continue browser runs,
+the 1,775 mod tests, seven script suites and Release build passed.
+
+The Walsall selection message showed 11 positions, seven proposed
+replacements and four unchanged players. The new columns retained the
+original names, positions and reasons across both possession views.
+Four axe scans passed. Kepa Arrizabalaga and David Raya opened their
+own reports and Back restored each origin. Declining the suggested
+team returned to the inbox. Reopening preserved all rows. Confirming
+the suggestion in the disposable career selected all 11 expected
+players in Tactics. The separate checkpoint W retained the team.
+
+On September 16, the tactical advice message contained 12 recommendations
+across two tables. The 36 action controls now reference the 12 individual
+reasons. Chromium reported the matching description for every button and
+dropdown. Three menus opened and cancelled with exact focus. Acknowledging
+one recommendation changed only that row to Ciente after native binding.
+The maintained live test acknowledged a second recommendation and verified
+its persistence on reopening, with four checks and two clean axe scans.
+Six development advice tables retained all ten recommendations and their
+own actions. Switching to the three observations and back preserved the
+message's return focus. The nine-message inbox sweep, dropdown browser
+regression, 298 Companion tests and Release build passed.
+
+The player report reached from Ødegaard's work permit message showed
+six in-possession and four out-of-possession roles. Each radio had been
+named Select. The revised labels matched each role. Selecting the second
+role and restoring the first preserved focus, ratings and both views.
+All five axe scans passed.
+
+The Arsenal and Fulham under-18 match report opened both shot maps.
+Each map retained 13 zones, its displayed attempts and xG, the long-range
+note and totals. Arsenal had 21 shots and 3.48 xG, Fulham ten and 0.34.
+Independent native bindings confirmed the order within each side column.
+Both maps passed axe. Close restored focus to the Arsenal map button.
+The main and additional statistics tabs restored the original table and
+opener. The news story opened from the Manchester derby message also
+returned to its exact origin.
+
+The full mod and script suites, 298 Companion tests, values and Continue
+browser checks and Release build passed. A further Alt+Enter from the
+older inbox row advanced to Wednesday, September 16 at 09:00 in memory.
+
+From the eleventh visible inbox row, one Alt+Enter advanced September 12
+17:15 to September 13 20:45. The Portal showed ten unread messages. The
+Messages ribbon opened a native message in the full inbox. Escape
+initially lost the origin or landed on the navigation tree. With the
+correction, Enter and Space on the Portal each opened the expected next
+message and Escape restored its exact subject. A separate selection from
+the unread filter returned to the current full list after native reading.
+The four added browser cases covered a direct pane, an intermediate
+inbox, a later user choice and a different career shell. All 46 Continue
+cases, 33 message checks, 298 Companion tests, the inbox browser run and
+Release build passed.
+
+The Tactics form column showed three buttons containing only a dash.
+The native NoMatches branch was visible for Mitchell, Timber and Saliba.
+All three now include the native column caption. The original 31 rows
+and 17 headers matched on reopening. The Mitchell report opened and Back
+restored its exact button. One view immediately after a development reload
+had 16 header actions without menu markers. A fresh navigation restored
+all 17 menu markers and retained them on return. The 50 targeted tests,
+axe and Release build passed.
+
+The additional tab sweeps reached 37 different destination and context
+pairs with 162 recorded tab activations. The four focus failures in
+Individual Training were reproduced and corrected below. The sweeps
+included both TransferRoom views, discipline, international fixtures,
+medical risk, club vision, partnerships, financial periods, history,
+opposition instructions, performance feedback and Data Hub subtabs.
+The installer and distribution suites passed 141 and nine tests.
+
+The under-21 and under-18 Individual Training views rebuilt both tab
+handles on each switch. Focus initially returned to the section heading.
+After the fix, both directions retained the selected tab for the senior,
+under-21 and under-18 squads, with 29, 24 and 21 players respectively.
+The browser regression checked repeated Enter, a later keyboard choice
+and duplicate tab groups. The 298 Companion tests, tab, navigation and
+inbox browser runs and Release build passed.
+
+The senior and two youth staff overviews exposed six, five and five
+menus respectively. All 16 initially lacked an accessible description.
+The revised client linked each to the current department heading. The
+Chromium accessibility tree reported the correct department and count.
+All menu options matched the baseline. Each menu opened and cancelled
+with exact origin focus and no business action. The 298 Companion tests,
+dropdown browser regression and Release build passed.
+
+The 1,775 mod tests, seven script suites, 298 Companion tests, calendar,
+fixture heading and paging browser checks and the Release build passed.
+The native tests used the original client in Chromium. Manual NVDA and
+the player's own calendar state remain separate checks.
+
+## Published 0.11.0 installer qualification — 2026-12-31
+
+The local release checks passed 1,773 mod tests, seven script suites,
+141 installer tests, 298 Companion tests and nine distribution tests.
+The guide passed browser and axe checks in all 20 languages. The trusted
+main build 52888423393 and reviewed publication 52889330300 passed.
+
+The original 1.0.5 installer service discovered and downloaded the exact
+1.0.6 executable. The 1.0.6 service used the public GitHub catalog without
+authentication, listed 0.11.0 first, downloaded the package and retrieved
+the canonical guide. All eight public assets matched the hosted build.
+
+The selected and public packages each passed an isolated clean Steam install
+and upgrade from 0.10.0. Each path verified 259 receipt files. The upgrade
+preserved fixture saves, bookmarks and settings and passed the interop
+freshness check. The production guard accepted the installed Steam files.
+All six real saves and 35 local deployment files matched their recorded hashes.
+
+The [stability audit](stability-audit/FINAL_REPORT.md) documents the controlled
+reproductions, performance measurements and scope of the gameplay evidence.
+[Distribution record](DISTRIBUTION.md)
+
 ## Published 0.10.0 installer qualification — 2026-12-29
 
 Trusted main build 52522998032 and reviewed publication 52524073658

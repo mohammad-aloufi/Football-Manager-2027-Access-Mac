@@ -46,7 +46,7 @@ internal sealed class InstallerForm : Form
         bool seedGuide = !File.Exists(localGuide) || !File.Exists(originPath);
         if (!seedGuide)
             try { var origin = Distribution.Read<GuideOrigin>(originPath); seedGuide = origin.Source == "bundled" && origin.Sha256 == Distribution.Hash(localGuide); }
-            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { seedGuide = true; }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException) { seedGuide = true; }
         if (seedGuide)
         {
             Directory.CreateDirectory(cache);
@@ -208,7 +208,8 @@ internal sealed class InstallerForm : Form
                 string zip = Path.Combine(folder, local.Package);
                 if (File.Exists(zip)) version.Items.Add(new VersionChoice(null, local, zip));
             }
-            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { log.Write("Local package: " + ex.Message); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
+            { log.Write("Local package: " + ex.Message); }
         if (version.Items.Count > 0)
             version.SelectedIndex = Math.Max(0, version.Items.Cast<VersionChoice>().ToList().FindIndex(r => r.Version == previous));
         UpdateState();
@@ -217,22 +218,29 @@ internal sealed class InstallerForm : Form
     {
         SetStatus(text["checking"]);
         try { catalog = await releases.GetAsync(ct); }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException
+            || ex is OperationCanceledException && !ct.IsCancellationRequested)
         { log.Write(ex.Message); catalog = new([], false, DateTimeOffset.UtcNow); }
         BindVersions();
         SetStatus(!catalog.Online ? text["offline"] : version.Items.Count == 0 ? text["noReleases"] : text["ready"]);
         installerUpdate = null;
         try { installerUpdate = await new InstallerUpdateService(download, cache).FindAsync(ct); }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException) { log.Write("Installer update check: " + ex.Message); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException
+            || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        { log.Write("Installer update check: " + ex.Message); }
         UpdateInstallerLabel();
     }
     private void UpdateInstallerLabel() => selfUpdate.Text = selfUpdate.AccessibleName =
         text["selfUpdate"] + (installerUpdate is null ? "" : " (" + installerUpdate.Version + ")");
     private void UpdateState()
     {
+        // Recovery must remain available even when an interrupted transaction
+        // left a receipt that cannot be read. Recompute it for this game first.
+        recover.Enabled = false;
         try
         {
             var selected = game.SelectedItem as GameInstallation;
+            recover.Enabled = !busy && selected is not null && File.Exists(InstallationStateService.StatePath(selected.Path, "journal.json"));
             var installed = selected is null ? null : state.Read(selected.Path);
             var choice = version.SelectedItem as VersionChoice;
             var release = choice?.Release;
@@ -245,7 +253,6 @@ internal sealed class InstallerForm : Form
             localPackage.Enabled = !busy && selected is not null;
             repair.Enabled = remove.Enabled = !busy && installed is not null;
             repair.Enabled &= version.Items.Cast<VersionChoice>().Any(r => r.Version == installed?.Version);
-            recover.Enabled = !busy && selected is not null && File.Exists(InstallationStateService.StatePath(selected.Path, "journal.json"));
             if (recover.Enabled) primary.Enabled = localPackage.Enabled = repair.Enabled = remove.Enabled = false;
             string? latest = catalog?.Releases.FirstOrDefault(r => !r.Prerelease)?.Version;
             information.Text = string.Join(Environment.NewLine, new[] {
@@ -256,7 +263,13 @@ internal sealed class InstallerForm : Form
                 release is null ? "" : release.Version + " — " + release.Published.ToLocalTime().ToString("d"), ReleaseNotesText.Format(release?.Notes),
                 "" });
         }
-        catch (Exception ex) { log.Write(ex.ToString()); primary.Enabled = repair.Enabled = remove.Enabled = false; SetStatus(text["failed"]); }
+        catch (Exception ex)
+        {
+            log.Write(ex.ToString());
+            primary.Enabled = localPackage.Enabled = repair.Enabled = remove.Enabled = false;
+            information.Text = text["failed"];
+            SetStatus(text["failed"]);
+        }
     }
     private async Task Install(bool installedVersion, CancellationToken ct)
     {

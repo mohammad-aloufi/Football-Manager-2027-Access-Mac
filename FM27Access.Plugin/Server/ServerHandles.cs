@@ -64,6 +64,11 @@ internal static class ServerHandles
         => _handles.TryGetValue(id, out var h) && h is ConditionRowHandle condition
             ? condition.ValidateSelectionContext : null;
 
+    internal static Func<string> CaptureDropdownValidation(string id, IntPtr element)
+        => _handles.TryGetValue(id, out var handle) && handle is LeagueRowHandle league
+            ? () => league.ValidateSelectionContext(element)
+            : CaptureConditionValidation(id);
+
     internal static Func<string> CaptureConditionValueValidation(string id)
         => _handles.TryGetValue(id, out var h) && h is ConditionRowHandle condition
             ? condition.CaptureValueValidation() : null;
@@ -82,13 +87,21 @@ internal static class ServerHandles
             error = "That search condition has changed. Refresh.";
             return null;
         }
+        if (h is LeagueRowHandle league && league.ClientContext != expectedContext)
+        {
+            error = "That nation has changed. Refresh.";
+            return null;
+        }
         if (!h.TryValidate(out error))
             return null;
         NativeDestinationTab.RememberHistorySelection();
         Adapters.DropdownAdapter dd;
-        bool found = h is CellHandle cell
-            ? cell.TryGetDropdownAdapter(out dd, out error, scroll)
-            : h.TryGetDropdownAdapter(out dd, out error);
+        bool found = h switch
+        {
+            CellHandle cell => cell.TryGetDropdownAdapter(out dd, out error, scroll),
+            LeagueRowHandle row => row.TryGetDropdownAdapter(out dd, out error, scroll),
+            _ => h.TryGetDropdownAdapter(out dd, out error),
+        };
         return found ? dd : null;
     }
 
@@ -208,10 +221,15 @@ internal static class ServerHandles
 
     // Open the game menu on a specific live leaf (a promoted sender cell). Same confirm machinery as
     // the id path, but the element is supplied directly rather than looked up.
-    internal static string OpenContextMenuOn(VisualElement leaf) =>
-        OpenContextMenuLoop(() => leaf == null
-            ? (null, "No context menu here.", null)
-            : (leaf, null, null));
+    internal static string OpenContextMenuOn(VisualElement leaf, string expectedScreen = null) =>
+        OpenContextMenuLoop(() =>
+        {
+            var changed = ValidateScreen(expectedScreen);
+            if (changed != null) return (null, changed, null);
+            if (leaf?.panel == null || !ElementBridge.IsVisibleInHierarchy(leaf))
+                return (null, "No context menu here.", null);
+            return (leaf, null, null);
+        });
 
     // Standalone Actions buttons use their own native left-click controller.
     // Like right-click menus, their asynchronous result must be observed before
@@ -614,6 +632,34 @@ internal static class ServerHandles
     }
 
     // The native money/value command updates its caption on a following frame.
+    // A callback can throw after the adjustment was sent. Observe the original
+    // control through the caller's readback loop without sending another click.
+    private static void DispatchAdjustment(Adapters.ComboboxAdapter combo, int direction)
+    {
+        try
+        {
+            if (direction > 0) combo.Increment(); else combo.Decrement();
+        }
+        catch (Exception ex) { ServerText.LogBackground("Value adjustment interrupted: " + ex.Message); }
+    }
+
+    // Only the caption can be transient here. The caller rechecks ownership
+    // on each attempt and keeps the original deadline and single dispatch.
+    private static string ReadAdjustment(Adapters.ComboboxAdapter combo, string before, ref bool interrupted)
+    {
+        try
+        {
+            string current = combo.GetCurrentValue();
+            return !string.IsNullOrEmpty(current) && current != before ? current : null;
+        }
+        catch (Exception ex) when (ex is not ObjectDisposedException and not TimeoutException)
+        {
+            if (!interrupted) ServerText.LogBackground($"Value read interrupted ({ex.GetType().Name}).");
+            interrupted = true;
+            return null;
+        }
+    }
+
     // Preserve FM26's ComboboxHandler availability checks and value observation,
     // rather than speaking the old caption immediately after SimulateButtonClick.
     internal static string Step(string id, int direction, string expectedScreen = null, string expectedContext = null)
@@ -637,12 +683,13 @@ internal static class ServerHandles
                 target = stop;
                 combo = value;
                 owner = expectedScreen ?? ServerText.ScreenToken(InteractivePanels.Current());
-                if (direction > 0) value.Increment(); else value.Decrement();
+                DispatchAdjustment(value, direction);
                 sent = true;
                 return null;
             }, expectedScreen, expectedContext);
             if (!sent) return result;
 
+            bool interrupted = false;
             long until = Environment.TickCount64 + 2000;
             while (Environment.TickCount64 < until)
             {
@@ -651,8 +698,7 @@ internal static class ServerHandles
                     var error = ValidateScreen(owner);
                     if (error != null) return error;
                     if (!target.TryValidate(out error)) return error;
-                    string current = combo.GetCurrentValue();
-                    return !string.IsNullOrEmpty(current) && current != before ? current : null;
+                    return ReadAdjustment(combo, before, ref interrupted);
                 });
                 if (result != null) return result;
                 System.Threading.Thread.Sleep(16);
@@ -663,7 +709,7 @@ internal static class ServerHandles
     }
 
     internal static string Run(string id, Func<Handle, string> action, string expectedScreen = null,
-        string expectedContext = null, bool activating = false)
+        string expectedContext = null, bool activating = false, bool editing = false)
     {
 #if FM27_DEVELOPER_TOOLS
         var handleTiming = System.Diagnostics.Stopwatch.StartNew();
@@ -689,6 +735,11 @@ internal static class ServerHandles
                     return ContinueSurface.RibbonChanged;
                 if (h is ConditionRowHandle condition && condition.ClientContext != expectedContext)
                     return "That search condition has changed. Refresh.";
+                if (h is LeagueRowHandle league && league.ClientContext != expectedContext)
+                    return "That nation has changed. Refresh.";
+                if (activating && h is TableSelectionHandle { PageTablePath: not null } selection
+                    && selection.ClientContext != expectedContext)
+                    return "The table page changed. Refresh before selecting rows.";
                 if (!h.TryValidate(out var err))
                     return err;
 #if FM27_DEVELOPER_TOOLS
@@ -699,9 +750,30 @@ internal static class ServerHandles
 #if FM27_DEVELOPER_TOOLS
                 if (messageTiming) Log.Debug($"[MessageTiming] historyRemembered={handleTiming.ElapsedMilliseconds}ms");
 #endif
+                bool hadPopup = DropdownSessionManager.HasOpenSession;
                 DropdownSessionManager.CloseCurrentOnMainThread();
-                if (h.DispatchesAcrossFrames) { h.ActionOwner = expectedScreen; deferred = h; return null; }
-                return action(h);
+                if (hadPopup)
+                {
+                    // Closing a popup can synchronously change the screen or
+                    // recycle the target. Resolve ownership again before dispatch.
+                    if (!_handles.TryGetValue(id, out var current) || !ReferenceEquals(h, current))
+                        return "That control changed. Refresh before trying again.";
+                    if (ribbonAction)
+                    {
+                        if (ContinueSurface.WasRibbonActionDispatched(expectedContext)) return "";
+                        if (!ContinueSurface.IsCurrentRibbonAction(((StopHandle)h).El, expectedContext))
+                            return ContinueSurface.RibbonChanged;
+                    }
+                    else if (ValidateScreen(expectedScreen) is { } changed) return changed;
+                    if (!h.TryValidate(out err)) return err;
+                }
+                if (h.DispatchesAcrossFrames)
+                {
+                    deferred = h.ForAction(expectedScreen);
+                    return null;
+                }
+                // An inline callback can also change screens before its result is read.
+                return action((activating || editing) && h is StopHandle ? h.ForAction(expectedScreen) : h);
             });
             return deferred != null ? action(deferred) : result;
         }
@@ -765,7 +837,7 @@ internal static class ServerHandles
     // string when the press could not do what it means ("back not available", "Message unavailable.").
     // The companion speaks a non-empty reply; it is not routed through Prism TTS as
     // NavigationManager.NavigateBack/Forward would be.
-    internal static string History(string dir)
+    internal static string History(string dir, string expectedScreen = null)
     {
         try
         {
@@ -779,10 +851,16 @@ internal static class ServerHandles
             // hang for the sum of them), and an older press finishing its restore after a newer press
             // has moved the player somewhere else.
             long deadline = Environment.TickCount64 + PressBudgetMs;
-            int generation = System.Threading.Interlocked.Increment(ref _historyGeneration);
+            int generation = 0;
             Func<bool> superseded = () => System.Threading.Volatile.Read(ref _historyGeneration) != generation;
 
-            var plan = MainThreadDispatcher.Invoke(() => PlanHistoryMove(dir));
+            var plan = MainThreadDispatcher.Invoke(() =>
+            {
+                var changed = ValidateScreen(expectedScreen);
+                if (changed != null) return HistoryPlan.Done(changed);
+                generation = System.Threading.Interlocked.Increment(ref _historyGeneration);
+                return PlanHistoryMove(dir);
+            });
             if (plan.Replaced != null) return plan.Replaced.Wait(deadline, superseded);
             switch (plan.Outcome)
             {
@@ -1174,6 +1252,7 @@ internal static class ServerHandles
             var source = NativeElement(el);
             recordHandle.CalendarIdentity = CalendarCommandIdentity.ReadWithReference(source, out recordHandle.CalendarWeekdayReference);
             recordHandle.FixtureIdentity = CompetitionFixtureTable.RowIdentity(source);
+            recordHandle.AgentOfferIdentity = AgentOffers.ReadDiscard(source, out _);
         }
         if (h is StopHandle messageHandle && el is Adapters.MessageButtonAdapter message)
             messageHandle.MessageId = message.MessageId;
@@ -1222,7 +1301,8 @@ internal static class ServerHandles
     private static string WithRecordIdentity(string key, IAccessibleElement el)
     {
         var source = NativeElement(el);
-        var identity = CalendarCommandIdentity.Read(source) ?? CompetitionFixtureTable.RowIdentity(source);
+        var identity = CalendarCommandIdentity.Read(source) ?? CompetitionFixtureTable.RowIdentity(source)
+            ?? AgentOffers.ReadDiscard(source, out _);
         return identity == null ? key : key + "|" + identity;
     }
 
@@ -1282,7 +1362,18 @@ internal static class ServerHandles
 
     internal abstract class Handle
     {
-        internal string ActionOwner;
+        internal string ActionOwner { get; private set; }
+
+        // The registered handle can serve another request while this one waits
+        // for a frame. Keep the original native references but give each action
+        // its own screen guard, independent of the shared registry.
+        internal Handle ForAction(string screen)
+        {
+            var action = (Handle)MemberwiseClone();
+            action.ActionOwner = screen;
+            return action;
+        }
+
         protected bool ValidateActionOwner(out string error)
         {
             error = ValidateScreen(ActionOwner);
@@ -1313,6 +1404,41 @@ internal static class ServerHandles
         public virtual int? ContextMenuLinkIndex() => null;
 
         public virtual string SetText(string v) => "Not a text field.";
+        public virtual string SetPublicText(string v) => SetText(v);
+        public virtual string SetProtectedText(string v, string context) => "That protected field changed. Refresh the screen.";
+
+        protected string SetOrdinaryText(Adapters.TextFieldAdapter field, string value, Func<bool> stillCurrent)
+        {
+            const string unconfirmed = "The change could not be confirmed. Check the current field.";
+            if (field.IsPassword) return "That field is protected. Refresh the screen.";
+            if (!field.BackingElement.enabledInHierarchy) return "That field is disabled.";
+            try
+            {
+                if (!field.SetText(value)) return "Could not set this field.";
+            }
+            catch (Exception ex)
+            {
+                // A callback may have committed the edit before reporting an error.
+                Degrade.Note($"Text edit interrupted ({ex.GetType().Name}).");
+            }
+            // A binding can interrupt the first read after committing the text.
+            // Check the field and its owner again before any further observation.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (field.IsPassword || !stillCurrent()) return unconfirmed;
+                    return field.GetCurrentText() == value ? "Set to " + value : unconfirmed;
+                }
+                catch (Exception ex)
+                {
+                    Degrade.Note($"Text edit readback interrupted ({ex.GetType().Name}).");
+                    if (ex is ObjectDisposedException or TimeoutException) break;
+                }
+            }
+            return unconfirmed;
+        }
+
         public virtual string SetValue(string v) => "Not adjustable.";
         // Choose option <opt> of a two-option segmented control. Returns "ok" on success — the
         // literal FM.ti.commit expects — or a message to speak. Selecting is by option, not a flip,
@@ -1359,7 +1485,7 @@ internal static class ServerHandles
         public override bool TryValidate(out string error)
         {
             error = null;
-            if (Leaf.panel == null || !ElementBridge.IsVisible(Leaf))
+            if (Leaf?.panel == null || !ElementBridge.IsVisibleInHierarchy(Leaf))
             {
                 error = "That element is no longer on screen. Refresh.";
                 return false;
@@ -1376,7 +1502,7 @@ internal static class ServerHandles
 
         // Left-click and Shift+F10 both land here (the mark routes the gesture to /contextmenu via
         // app.js), but a direct /activate is honoured too by opening the same menu.
-        public override string Activate() => OpenContextMenuOn(Leaf);
+        public override string Activate() => OpenContextMenuOn(Leaf, ActionOwner);
     }
 
     internal sealed class StopHandle : Handle
@@ -1388,6 +1514,7 @@ internal static class ServerHandles
         internal string CalendarIdentity;
         internal SI.Core.Record CalendarWeekdayReference;
         internal string FixtureIdentity;
+        internal string AgentOfferIdentity;
         public override bool DispatchesAcrossFrames => HistoryDirection != null
             || El is Adapters.ContextMenuButtonAdapter;
 
@@ -1399,6 +1526,12 @@ internal static class ServerHandles
             if (El is ListWindowSurface.PageAdapter pager && !pager.IsVisible())
             {
                 error = "That list is no longer on screen. Refresh.";
+                return false;
+            }
+            if (AgentOfferIdentity != null && (AgentOfferIdentity == AgentOffers.Pending
+                || AgentOfferIdentity != AgentOffers.ReadDiscard(NativeElement(El), out _)))
+            {
+                error = "That offer changed or is still loading. Refresh before trying again.";
                 return false;
             }
             if (FixtureIdentity != null && (FixtureIdentity == CompetitionFixtureTable.PendingIdentity
@@ -1456,15 +1589,54 @@ internal static class ServerHandles
 
         public override string Activate()
         {
-            if (HistoryDirection != null) return History(HistoryDirection);
+            if (HistoryDirection != null) return History(HistoryDirection, ActionOwner);
             if (El is Adapters.ContextMenuButtonAdapter) return OpenStandaloneMenu(this);
             if (ServerText.IsDisabled(El)) return "That control is disabled.";
             if (!El.CanActivate) return ServerText.Clean(El.GetAnnouncement()) + " is not activatable.";
+            if (El is Adapters.CheckBoxAdapter
+                or Adapters.ToggleAdapter { IsSingleSelectDisclosure: false, IsMultiSelectRowSelector: false })
+                return ActivateToggle(El, () => ValidateActionOwner(out _) && TryValidate(out _));
             var ann = ServerText.Clean(El.GetAnnouncement());
             MessageViewSurface.BeforeNativeContentAction(El);
-            ContinueSurface.RecordRibbonPress(El);
-            El.Activate();
-            return "Activated " + ann;
+            return ContinueSurface.Activate(El, "Activated " + ann);
+        }
+
+        internal static string ActivateToggle(IAccessibleElement control, Func<bool> stillCurrent)
+        {
+            const string unconfirmed = "The change could not be confirmed. Check the current control before trying again.";
+            var expected = control.GetState() switch
+            {
+                "checked" => "unchecked",
+                "unchecked" => "checked",
+                "expanded" => "collapsed",
+                "collapsed" => "expanded",
+                _ => null
+            };
+            if (expected == null) return "That control's state is unavailable. Refresh before trying again.";
+            var name = ServerText.Clean(control.GetLabel());
+            var role = control.Role;
+            MessageViewSurface.BeforeNativeContentAction(control);
+            try { control.Activate(); }
+            catch (Exception ex)
+            {
+                // The native callback may have changed the state before it threw.
+                Degrade.Note($"Toggle interrupted ({ex.GetType().Name}).");
+            }
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (!stillCurrent() || control.GetState() != expected)
+                        return unconfirmed;
+                    return "Activated " + (string.IsNullOrEmpty(name) ? "" : name + ", ") + role + ", " + expected;
+                }
+                catch (Exception ex)
+                {
+                    Degrade.Note($"Toggle readback interrupted ({ex.GetType().Name}).");
+                    if (ex is ObjectDisposedException or TimeoutException) break;
+                }
+            }
+            return unconfirmed;
         }
 
         public override VisualElement ContextMenuElement()
@@ -1494,12 +1666,53 @@ internal static class ServerHandles
                 return v=="Escape"?"Shortcut capture cancelled.":"Set to "+capture.GetCurrentText();
             }
             if (El is Adapters.TextFieldAdapter tf)
-                return tf.SetText(v) ? (tf.IsPassword ? "Password updated." : "Set to " + v) : "Could not set this field.";
+                return SetOrdinaryText(tf, v, () => ValidateActionOwner(out _) && TryValidate(out _));
             return "Not a text field.";
+        }
+
+        public override string SetPublicText(string v)
+            => El is Adapters.TextFieldAdapter field && field.IsPassword
+                ? "That field is protected. Refresh the screen." : SetText(v);
+
+        internal static string ProtectedFieldContext(Adapters.TextFieldAdapter field)
+        {
+            // Bind the edit to the native field, even when its DOM id and caption are reused.
+            var owner = "protected:" + field.BackingElement.Pointer;
+            return System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(owner)));
+        }
+
+        public override string SetProtectedText(string v, string context)
+        {
+            if (El is not Adapters.TextFieldAdapter field || !field.IsPassword
+                || context != ProtectedFieldContext(field))
+                return base.SetProtectedText(v, context);
+            if (!field.BackingElement.enabledInHierarchy) return "That field is disabled.";
+            try
+            {
+                return field.SetText(v) ? "Password updated." : "Could not set this field.";
+            }
+            catch (Exception ex)
+            {
+                // A native callback can include the submitted text in its error.
+                Degrade.Note($"Protected edit could not be confirmed ({ex.GetType().Name}).");
+                return "The protected change could not be confirmed. Check the current field.";
+            }
         }
 
         public override string SetValue(string v)
         {
+            try { return SetNumericValue(v); }
+            catch (Exception ex)
+            {
+                Degrade.Note($"Numeric field unavailable ({ex.GetType().Name}).");
+                return "The change could not be confirmed. Check the current value.";
+            }
+        }
+
+        private string SetNumericValue(string v)
+        {
+            const string unconfirmed = "The change could not be confirmed. Check the current value.";
             if (El is Adapters.IntFieldAdapter n
                 && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i))
             {
@@ -1507,28 +1720,62 @@ internal static class ServerHandles
                 // option is picked) takes no value; saying so beats a silent no-op that reads back
                 // as a successful "Set to 1".
                 if (!n.BackingElement.enabledInHierarchy) return "That field is disabled.";
-                return "Set to " + n.SetValue(i).ToString(CultureInfo.InvariantCulture);
+                var (before, min, max) = n.GetRange();
+                var wanted = Math.Clamp(i, min ?? int.MinValue, max ?? int.MaxValue);
+                try { n.SetValue(i); }
+                catch (Exception ex) { Degrade.Note($"Number edit interrupted ({ex.GetType().Name})."); }
+                if (ReadNumericValue<int>(() => n.GetRange().Value) is not int actual) return unconfirmed;
+                if (actual == before && actual != wanted) return unconfirmed;
+                return "Set to " + actual.ToString(CultureInfo.InvariantCulture);
             }
 
             if (El is Adapters.SliderAdapter s
                 && float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var f))
             {
+                if (!float.IsFinite(f)) return "Enter a finite slider value.";
                 // A slider the game has disabled (Camera Height under a fixed camera) takes no
                 // value; saying so beats a silent no-op "Set to 0".
                 if (!s.BackingElement.enabledInHierarchy) return "That slider is disabled.";
-                if(s.IsTimeline)
-                {
-                    s.SetValue(f);
-                    return "Playback position selected.";
-                }
+                bool timeline = s.IsTimeline;
+                var (before, low, high, _) = s.GetRange();
+                if (!float.IsFinite(before) || !float.IsFinite(low) || !float.IsFinite(high) || low > high)
+                    return "The slider range is unavailable. Refresh.";
+                try { s.SetValue(f); }
+                catch (Exception ex) { Degrade.Note($"Slider edit interrupted ({ex.GetType().Name})."); }
+                if (ReadNumericValue<float>(() => s.IsTimeline == timeline ? s.GetRange().Value : null)
+                    is not float actual) return unconfirmed;
+                if (!float.IsFinite(actual) || (actual == before && actual != Math.Clamp(f, low, high))) return unconfirmed;
+                if (timeline) return "Playback position selected.";
                 // Report the value the slider actually took (it clamps/snaps), not the request —
                 // and by its row's value label ("Set to 1x") where one exists: the label updates in
                 // the same frame as the write (verified live), and it is the slider's real meaning
                 // where the raw number is just a preset index.
-                var actual = s.SetValue(f);
-                return "Set to " + (s.GetValueText() ?? actual.ToString(CultureInfo.InvariantCulture));
+                string label = null;
+                try { label = s.GetValueText(); }
+                catch (Exception ex) { Degrade.Note($"Slider label unavailable ({ex.GetType().Name})."); }
+                return "Set to " + (label ?? actual.ToString(CultureInfo.InvariantCulture));
             }
             return "Not adjustable.";
+        }
+
+        private T? ReadNumericValue<T>(Func<T?> read) where T : struct
+        {
+            // A transient range read can fail after the write succeeded.
+            // Recheck ownership before the second observation, never the write.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (!ValidateActionOwner(out _) || !TryValidate(out _)) break;
+                    return read();
+                }
+                catch (Exception ex)
+                {
+                    Degrade.Note($"Numeric readback interrupted ({ex.GetType().Name}).");
+                    if (ex is ObjectDisposedException or TimeoutException) break;
+                }
+            }
+            return null;
         }
 
         public override string Step(int dir)
@@ -1589,6 +1836,7 @@ internal static class ServerHandles
         // re-realisation — so a stale virtualised worldBound or shared-scroll shift cannot misfire it.
         public bool IsSelectionDisclosure;
         public bool IsManySelectRowSelector;
+        internal bool RequireCheckedToggle;
 
         // A streamed table only keeps a handful of rows realised; the rest are recycled once
         // scrolled away. Re-realising a recycled row scrolls it back in, but its controls re-bind
@@ -1646,9 +1894,7 @@ internal static class ServerHandles
                 {
                     if (!TryValidate(out var error)) return error;
                     var ctx = new Contexts.TableContext(Table, new ClassificationCache());
-                    if (!ctx.SelectRow(Row, out var label))
-                        return "That row is no longer available. Refresh.";
-                    return string.IsNullOrEmpty(label) ? "Selected" : "Selected " + label;
+                    return SelectDisclosure(ctx);
                 });
             }
 
@@ -1669,6 +1915,7 @@ internal static class ServerHandles
             int nudges = 0;                           // overshoot attempts spent un-clipping the row
             bool confirmingToggle = false;            // click fired; waiting on the game's own state
             bool toggleBefore = false;                // the bound value it must move away from
+            bool interrupted = false;
             while (true)
             {
                 var result = MainThreadDispatcher.Invoke(() =>
@@ -1682,6 +1929,7 @@ internal static class ServerHandles
                     if (!ctx.MatchesRowIdentity(row, NativeRowIdentity))
                         return confirmingToggle ? "The selection could not be confirmed because this row changed. Refresh." : null;
                     if (el == null) return null; // control not re-bound yet — retry
+                    if (RequireCheckedToggle && el is not Adapters.ToggleAdapter) return null;
                     if (!el.CanActivate && !ServerText.IsDisabled(el)) return null;
                     if (IsSelectionDisclosure || IsManySelectRowSelector)
                     {
@@ -1690,8 +1938,7 @@ internal static class ServerHandles
                         if (Contexts.TableContext.CountPendingCells(row) > 0 || ++stable < StableFrames) return null;
                         if (ServerText.IsDisabled(el)) return "That control is disabled.";
                         if (IsManySelectRowSelector) return ToggleManyRow(ctx);
-                        if (!ctx.SelectRow(Row, out var label)) return "That row is no longer available. Refresh.";
-                        return string.IsNullOrEmpty(label) ? "Selected" : "Selected " + label;
+                        return SelectDisclosure(ctx);
                     }
                     // The click has already gone in; the only thing left is to see the game own the
                     // new value. Answered before the geometry below because none of it applies any
@@ -1700,9 +1947,26 @@ internal static class ServerHandles
                     // control each attempt (never the pre-click one): the row is being rebound
                     // underneath us, and the bound value is the only proof the game accepted it.
                     if (confirmingToggle)
-                        return el is Adapters.ToggleAdapter confirming && confirming.IsChecked != toggleBefore
-                            ? "Activated " + ServerText.Clean(el.GetAnnouncement())
-                            : null;
+                    {
+                        if (el is not Adapters.ToggleAdapter confirming) return null;
+                        bool current;
+                        try { current = confirming.IsChecked; }
+                        catch (Exception ex)
+                        {
+                            if (!interrupted) ServerText.LogBackground($"Row selection read interrupted ({ex.GetType().Name}).");
+                            interrupted = true;
+                            return ex is ObjectDisposedException or TimeoutException
+                                ? "The selection could not be confirmed. Check the current row before trying again."
+                                : null;
+                        }
+                        if (current == toggleBefore) return null;
+                        try { return "Activated " + ServerText.Clean(el.GetAnnouncement()); }
+                        catch (Exception ex)
+                        {
+                            ServerText.LogBackground($"Row label unavailable ({ex.GetType().Name}).");
+                            return "Activated checkbox, " + (current ? "checked" : "unchecked");
+                        }
+                    }
                     if (el is not Adapters.PluginAdapterBase a) { el.Activate(); return "Activated " + ServerText.Clean(el.GetAnnouncement()); }
                     // A just-scrolled-in row's control exists before it is laid out, and an SIText
                     // link only fires its action once rendered (its link table is parsed at layout).
@@ -1738,6 +2002,8 @@ internal static class ServerHandles
                     // disabled flag. Check native availability only after the
                     // same binding/layout settlement required before clicking.
                     if (ServerText.IsDisabled(el)) return "That control is disabled.";
+                    if (RequireCheckedToggle && el is not Adapters.ToggleAdapter { IsChecked: true })
+                        return "That selected attribute changed. Refresh.";
                     // A name link's text lands before the styling that carries its <link> markup;
                     // without markup there is no id to fire but a guess, so keep waiting.
                     if (el is Adapters.TableRowTextAdapter link && !link.LinkReady) return null;
@@ -1753,7 +2019,12 @@ internal static class ServerHandles
                         toggleBefore = toggle.IsChecked;
                         confirmingToggle = true;
                         start = Environment.TickCount64;   // the confirm phase gets its own budget
-                        el.Activate();
+                        try { toggle.Activate(); }
+                        catch (Exception ex)
+                        {
+                            // The callback may have changed the selection before it threw.
+                            ServerText.LogBackground("Row selection interrupted: " + ex.Message);
+                        }
                         return null;
                     }
 
@@ -1769,8 +2040,27 @@ internal static class ServerHandles
                 if (!confirmingToggle) return "That row is no longer available. Refresh.";
                 // Request thread: Log.* would hard-crash off the main thread, use the background log.
                 ServerText.LogBackground(
-                    $"[Cell] row {Row} col {Col} selector still reads {toggleBefore} after {ConfirmBudgetMs}ms; reporting it unchanged.");
-                return "The selection did not change. Try again.";
+                    $"[Cell] row {Row} col {Col} selector did not confirm a change within {ConfirmBudgetMs}ms.");
+                return "The selection could not be confirmed. Check the current row before trying again.";
+            }
+        }
+
+        private string SelectDisclosure(Contexts.TableContext ctx)
+        {
+            if (!ctx.SelectRow(Row, out var label) || !SelectionStillCurrent(ctx))
+                return "The row selection could not be confirmed. Refresh.";
+            return string.IsNullOrEmpty(label) ? "Selected" : "Selected " + label;
+        }
+
+        private bool SelectionStillCurrent(Contexts.TableContext ctx)
+        {
+            // The selection callback can rebind the ordinal before the
+            // optional label is read. Never announce its new occupant.
+            try { return TryValidate(out _) && ctx.MatchesRowIdentity(Row, NativeRowIdentity); }
+            catch (Exception ex)
+            {
+                Speech.Degrade.Note($"Row selection identity unavailable ({ex.GetType().Name}).");
+                return false;
             }
         }
 
@@ -1778,10 +2068,10 @@ internal static class ServerHandles
         {
             if (!ctx.ToggleRowSelection(Row, out var selected, out var label))
                 return "That row is no longer available. Refresh.";
-            if (selected == null)
+            if (selected == null || !SelectionStillCurrent(ctx))
             {
-                Speech.Degrade.Note($"[Cell] row {Row} selection toggle left the selected count unchanged or unreadable");
-                return "The selection did not change. Try again.";
+                Speech.Degrade.Note($"[Cell] row {Row} selection could not be verified");
+                return "The selection could not be confirmed. Check the current row before trying again.";
             }
             return "Activated " + (string.IsNullOrEmpty(label) ? "" : label + ", ")
                 + "checkbox, " + (selected.Value ? "checked" : "unchecked");
@@ -1790,30 +2080,40 @@ internal static class ServerHandles
         // Choose an option of a two-option segmented cell control (the opposition grid's
         // Position/Player column). Same re-realise-across-frames protocol as Activate — a recycled
         // row's control re-binds asynchronously, so the first attempt on a scrolled-away row finds
-        // nothing. Says nothing about the resulting state: SelectOption drives the game and the
-        // page refresh that follows re-reads the real selection, so a choice the game refused shows
-        // as the game's value rather than as ours.
+        // nothing. Confirm the original option before the client announces it.
         public override string SetSegment(int opt)
         {
             long start = Environment.TickCount64;
+            string requested = null;
             while (true)
             {
                 var result = MainThreadDispatcher.Invoke(() =>
                 {
                     if (!TryValidate(out var error)) return error;
                     var ctx = new Contexts.TableContext(Table, new ClassificationCache());
-                    var el = ctx.RealizeCellElement(Row, Col, ElementIndex);
+                    var el = ctx.RealizeCellElement(Row, Col, ElementIndex, scroll: requested == null);
                     if (!ctx.MatchesRowIdentity(Row, NativeRowIdentity)) return null;
                     if (el is not Adapters.SegmentedToggleAdapter seg) return null; // not re-bound yet
                     if (seg.BackingElement.worldBound.width <= 0f) return null;     // not laid out yet
-                    if (opt < 0 || opt >= seg.Options().Length)
+                    int selected = seg.SelectedIndex();
+                    if (selected < 0) return null;
+                    var options = seg.Options();
+                    if (opt < 0 || opt >= options.Length)
                         return "That option is no longer available. Refresh.";
-                    seg.SelectOption(opt);
-                    return "ok";
+                    if (requested != null)
+                        return selected == opt && options[opt] == requested ? "ok" : null;
+                    if (selected == opt) return "ok";
+                    if (ServerText.IsDisabled(seg) || !seg.OptionEnabled(opt)) return "That option is disabled.";
+                    requested = options[opt];
+                    start = Environment.TickCount64;
+                    try { seg.SelectOption(opt); }
+                    catch (Exception ex) { ServerText.LogBackground("Segment selection interrupted: " + ex.Message); }
+                    return null;
                 });
                 if (result != null) return result;
-                if (Environment.TickCount64 - start >= RealizeBudgetMs)
-                    return "That row is no longer available. Refresh.";
+                if (Environment.TickCount64 - start >= (requested == null ? RealizeBudgetMs : ConfirmBudgetMs))
+                    return requested == null ? "That row is no longer available. Refresh."
+                        : "The selection could not be confirmed. Check the current row before trying again.";
                 System.Threading.Thread.Sleep(RealizeStepMs);
             }
         }
@@ -1932,12 +2232,20 @@ internal static class ServerHandles
                     {
                         if (!ctx.MatchesRowIdentity(Row, NativeIdentity))
                             return "The fixture selection could not be confirmed because this row changed. Refresh.";
-                        var selected = ctx.ReadRow(Row);
-                        if (selected?.Cells.Count > 0 && selected.Cells[0].On
-                            && FixtureHistorySelection.Read(List)?.Reference == NativeIdentity)
+                        try
                         {
-                            if (++selectionStable < StableFrames) return null;
-                            return string.IsNullOrEmpty(selectionLabel) ? "Selected" : "Selected " + ServerText.Clean(selectionLabel);
+                            var selected = ctx.ReadRow(Row);
+                            if (selected?.Cells.Count > 0 && selected.Cells[0].On
+                                && FixtureHistorySelection.Read(List) is { } current
+                                && current.Index == Row && current.Reference == NativeIdentity)
+                            {
+                                if (++selectionStable < StableFrames) return null;
+                                return string.IsNullOrEmpty(selectionLabel) ? "Selected" : "Selected " + ServerText.Clean(selectionLabel);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Degrade.Note($"fixture selection read interrupted: {ex.GetType().Name}");
                         }
                         selectionStable = 0;
                         return null;
@@ -2010,8 +2318,9 @@ internal static class ServerHandles
 
         public override bool TryValidate(out string error)
         {
+            if (!ValidateActionOwner(out error)) return false;
             error = null;
-            if (List.panel == null || !ElementBridge.IsVisibleInHierarchy(List))
+            if (List?.panel == null || !ElementBridge.IsVisibleInHierarchy(List))
             {
                 error = "That responsibilities list is no longer on screen. Refresh.";
                 return false;
@@ -2031,6 +2340,7 @@ internal static class ServerHandles
             {
                 var result = MainThreadDispatcher.Invoke(() =>
                 {
+                    if (!TryValidate(out var error)) return error;
                     var el = RealizeCell();
                     if (el == null) return null; // control not re-bound yet — retry
                     var adapter = ElementBridge.CreateAdapter(el, ElementClassification.Button);
@@ -2076,6 +2386,8 @@ internal static class ServerHandles
         public VisualElement List; // the StreamedObjectList of league rows
         public int Row;            // the nation's data index in the virtualised list
         public string ColumnKey;   // "men-rule", "men-setting", "women-rule", "women-setting", "remove"
+        public string Nation;
+        public string ClientContext;
 
         public override bool DispatchesAcrossFrames => true;
 
@@ -2084,10 +2396,16 @@ internal static class ServerHandles
 
         public override bool TryValidate(out string error)
         {
+            if (!ValidateActionOwner(out error)) return false;
             error = null;
-            if (List.panel == null)
+            if (List?.panel == null || !ElementBridge.IsVisibleInHierarchy(List))
             {
                 error = "That league list is no longer on screen. Refresh.";
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(Nation))
+            {
+                error = "That nation could not be identified. Refresh.";
                 return false;
             }
             return true;
@@ -2096,11 +2414,13 @@ internal static class ServerHandles
         public override string Activate()
         {
             long start = Environment.TickCount64;
+            bool scroll = true;
             while (true)
             {
                 var result = MainThreadDispatcher.Invoke(() =>
                 {
-                    var el = RealizeCell();
+                    var el = RealizeCell(scroll);
+                    scroll = false;
                     if (el == null) return null; // control not re-bound yet — retry
                     var adapter = ElementBridge.CreateAdapter(el, ElementClassification.Button);
                     if (adapter == null || !adapter.CanActivate) return null;
@@ -2119,9 +2439,12 @@ internal static class ServerHandles
         public override VisualElement ContextMenuElement() => RealizeCell();
 
         public override bool TryGetDropdownAdapter(out Adapters.DropdownAdapter adapter, out string error)
+            => TryGetDropdownAdapter(out adapter, out error, true);
+
+        internal bool TryGetDropdownAdapter(out Adapters.DropdownAdapter adapter, out string error, bool scroll)
         {
             // Re-realise (scroll in) the row so the popup anchors to a live element, not a recycled one.
-            var el = RealizeCell();
+            var el = RealizeCell(scroll);
             if (el == null) { adapter = null; error = "That nation is no longer available. Refresh."; return false; }
             if (ElementBridge.CreateAdapter(el, ElementClassification.Dropdown) is Adapters.DropdownAdapter dd)
             {
@@ -2130,8 +2453,11 @@ internal static class ServerHandles
             return base.TryGetDropdownAdapter(out adapter, out error);
         }
 
-        private VisualElement RealizeCell()
-            => new Contexts.LeagueTableContext(List).RealizeControl(Row, ColumnKey);
+        internal string ValidateSelectionContext(IntPtr element)
+            => RealizeCell(false)?.Pointer == element ? null : "That nation has changed. Refresh.";
+
+        private VisualElement RealizeCell(bool scroll = true)
+            => TryValidate(out _) ? new Contexts.LeagueTableContext(List).RealizeControl(Row, ColumnKey, Nation, scroll) : null;
     }
 
     // One control of a Player Search condition row. The list virtualises, so the handle holds no
@@ -2184,6 +2510,13 @@ internal static class ServerHandles
                     var adapter = ElementBridge.CreateAdapter(el,
                         isCheckbox ? ElementClassification.Checkbox : ElementClassification.Button);
                     if (adapter == null || !adapter.CanActivate) return null;
+                    if (ServerText.IsDisabled(adapter)) return "That condition control is disabled.";
+                    if (isCheckbox)
+                    {
+                        var validate = CaptureValueValidation();
+                        return StopHandle.ActivateToggle(adapter, () => validate() == null
+                            && el.panel != null && ElementBridge.IsVisibleInHierarchy(el));
+                    }
                     var ann = ServerText.Clean(adapter.GetAnnouncement());
                     adapter.Activate();
                     return "Activated " + ann;
@@ -2205,7 +2538,20 @@ internal static class ServerHandles
                     var el = RealizeCell();
                     if (el == null || el.GetIl2CppType().Name != "BindableTextEditBox") return null;
                     var tf = new Adapters.TextFieldAdapter(el);
-                    return tf.SetText(v) ? "Set to " + v : "Could not set this field.";
+                    if (tf.IsPassword) return "That field is protected. Refresh the screen.";
+                    var ctx = new Contexts.ConditionTableContext(List);
+                    var row = ctx.ReadRow(Row);
+                    if (row?.NativeIdentity != NativeIdentity || row.CommandContext != RuleContext) return null;
+                    // The full command context includes the text being edited. Keep
+                    // the rest of the rule stable while allowing that slot to change.
+                    var context = Contexts.ConditionTableContext.AdjustmentContext(row, ColumnKey);
+                    return SetOrdinaryText(tf, v, () =>
+                    {
+                        if (!TryValidate(out _)) return false;
+                        var current = ctx.ReadRow(Row);
+                        return Contexts.ConditionTableContext.AdjustmentContext(current, ColumnKey) == context
+                            && current.Values.Any(part => part.SlotKey == ColumnKey && part.Kind == "textfield" && part.Value == v);
+                    });
                 });
                 if (result != null) return result;
                 if (Environment.TickCount64 - start >= RealizeBudgetMs)
@@ -2291,6 +2637,7 @@ internal static class ServerHandles
         {
             long started = Environment.TickCount64, sentAt = 0;
             bool sent = false;
+            bool interrupted = false;
             string before = null, adjustmentContext = null;
             while (true)
             {
@@ -2306,18 +2653,15 @@ internal static class ServerHandles
                     if (sent && currentContext != adjustmentContext)
                         return "That search condition changed before the adjusted value could be confirmed. Refresh.";
                     var combo = new Adapters.ComboboxAdapter(element);
-                    if (sent)
-                    {
-                        string current = combo.GetCurrentValue();
-                        return !string.IsNullOrEmpty(current) && current != before ? current : null;
-                    }
+                    if (sent) return ReadAdjustment(combo, before, ref interrupted);
                     if (ServerText.IsDisabled(combo)) return "That condition value is disabled.";
                     before = combo.GetCurrentValue();
+                    if (string.IsNullOrEmpty(before)) return "That value could not be read. Refresh before trying again.";
                     if (direction > 0 ? !combo.IsIncrementEnabled() : !combo.IsDecrementEnabled())
                         return before + (direction > 0 ? ", maximum" : ", minimum");
                     if (element.worldBound.width <= 0) return null;
                     adjustmentContext = currentContext;
-                    if (direction > 0) combo.Increment(); else combo.Decrement();
+                    DispatchAdjustment(combo, direction);
                     sent = true;
                     sentAt = Environment.TickCount64;
                     return null;
@@ -2339,6 +2683,9 @@ internal static class ServerHandles
         // The sort-direction icon settles a frame or two after the click; an immediate read catches
         // a transient empty state, so the result is read after this wait.
         private const int SortSettleMs = 250;
+        // Main thread only. A new render can create another handle for
+        // the same column before the first sort has settled.
+        private static long _sortRevision;
 
         public Adapters.ColumnHeaderAdapter Header;
 
@@ -2371,7 +2718,9 @@ internal static class ServerHandles
             // after the icon settles, off the main thread, through the same Prism/NVDA channel
             // /speak uses, so the player hears it without any companion-side change. An unsorted
             // column reports "not sorted" rather than implying success.
+            var owner = ServerText.ScreenToken(InteractivePanels.Current());
             if (!Header.ClickHeader()) return "That column could not be activated. Refresh.";
+            var revision = ++_sortRevision;
             var label = ServerText.Clean(Header.GetLabel());
             var header = Header;
             System.Threading.Tasks.Task.Run(() =>
@@ -2381,6 +2730,9 @@ internal static class ServerHandles
                     System.Threading.Thread.Sleep(SortSettleMs);
                     MainThreadDispatcher.Invoke(() =>
                     {
+                        if (revision != _sortRevision || string.IsNullOrEmpty(owner)
+                            || ValidateScreen(owner) != null || !TryValidate(out _)
+                            || ServerText.Clean(header.GetLabel()) != label) return false;
                         var state = header.GetState();
                         SpeechPipeline.SpeakInterrupt(string.IsNullOrEmpty(state) ? $"{label}, not sorted" : $"{label}, {state}");
                         return true;
@@ -2435,12 +2787,19 @@ internal static class ServerHandles
         public VisualElement Table;
         public bool Clear;
         public string PageTablePath;
+        public int Page, PageCount, VisibleRows;
+        public string ClientContext => $"page:{Page}:{PageCount}:{VisibleRows}";
 
         public override bool TryValidate(out string error)
         {
             if (Table.panel == null || !ElementBridge.IsVisible(Table))
             {
                 error = "That table is no longer on screen. Refresh.";
+                return false;
+            }
+            if (!Table.enabledInHierarchy)
+            {
+                error = "That table is disabled.";
                 return false;
             }
             error = null;
@@ -2452,7 +2811,11 @@ internal static class ServerHandles
             var ctx = new Contexts.TableContext(Table, new ClassificationCache());
             if (Clear) return ctx.ClearRowSelection();
             if (PageTablePath != null)
-                return ctx.SelectPageRows(TablePages.Get(PageTablePath), StreamedTableLoader.PageRows);
+            {
+                if (Navigation.TablePaging.Clamp(TablePages.Get(PageTablePath), PageCount) != Page)
+                    return "The table page changed. Refresh before selecting rows.";
+                return ctx.SelectPageRows(Page, StreamedTableLoader.PageRows, PageCount, VisibleRows);
+            }
             return ctx.SelectAllRows();
         }
     }

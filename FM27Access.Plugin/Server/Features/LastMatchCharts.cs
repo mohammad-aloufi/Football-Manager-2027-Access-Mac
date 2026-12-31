@@ -61,6 +61,8 @@ internal static class LastMatchCharts
         string name = el.name;
         try
         {
+            if (name == "Momentum" && ElementBridge.IsInPanel(el, "MatchMomentumCard"))
+                NoteMomentumScore(el, items);
             if(el.GetIl2CppType().Name=="FMSpiderChart")
             {
                 var grid=RadarSeriesReader.ReadSpider(el,out var reason);
@@ -74,6 +76,9 @@ internal static class LastMatchCharts
             }
             if (name == XgContainer && ElementBridge.IsInPanel(el, XgCardPanel)) return BuildXg(el, items);
             if (name == MomentumContainer && ElementBridge.IsInPanel(el, MomentumCardPanel)) return BuildMomentum(el, items);
+            if (name == "datavalid" && (ElementBridge.IsInPanel(el, "xGStoryCard")
+                || ElementBridge.IsInPanel(el, "MatchMomentumCard")))
+                return BuildMatchCard(el, items);
             if (el.GetIl2CppType().Name == "FMXGMatchStoryChart") return BuildXg(el, items);
             if (el.GetIl2CppType().Name == "FMMatchMomentumChart") return BuildMomentum(el, items);
             if (el.GetIl2CppType().Name == "FMAveragePositionsMap") return BuildAveragePositions(el, items);
@@ -96,6 +101,60 @@ internal static class LastMatchCharts
             return Miss($"{name}: read failed: {ex.GetType().Name}: {ex.Message}");
         }
         return false;
+    }
+
+    // The expanded match cards place their two-team legend after the
+    // drawing. The compact tile and Data Hub use different layouts.
+    // At the interval the expanded card can retain the kick-off score.
+    // Keep its native heading and distinguish it from the live match result.
+    private static void NoteMomentumScore(VisualElement card, List<ScreenWalker.RenderItem> items)
+    {
+        var match = MatchBallLocation.CurrentMatch();
+        if (match == null || !MatchWatcher.TryReadState(match, out var state)) return;
+        var scores = NativeTreeQuery.All<SI.Bindable.SIText>(card, "Score")
+            .Where(ElementBridge.IsVisibleInHierarchy).ToList();
+        if (scores.Count != 2 || !int.TryParse(scores[0].text, out var home)
+            || !int.TryParse(scores[1].text, out var away)) return;
+        if (home != state.HomeGoals || away != state.AwayGoals)
+            items.Add(new ScreenWalker.NoteItem { Text = $"Card score differs from the live score, {state.HomeGoals} - {state.AwayGoals}." });
+    }
+
+    private static bool BuildMatchCard(VisualElement content, List<ScreenWalker.RenderItem> items)
+    {
+        bool xg = ElementBridge.IsInPanel(content, "xGStoryCard");
+        var chart = FindTyped(content, xg ? "FMXGMatchStoryChart" : "FMMatchMomentumChart", 4);
+        if (chart == null || !ElementBridge.IsVisibleInHierarchy(chart)) return false;
+        var frame = xg ? chart.parent.parent : chart.parent;
+        var legend = frame?.parent;
+        if (legend == null || legend.Pointer != content.Pointer) return false;
+        int index = content.hierarchy.IndexOf(frame);
+        if (index < 0 || index + 1 >= content.hierarchy.childCount) return false;
+        var legendRow = content.hierarchy[index + 1];
+        if (xg && legendRow.hierarchy.childCount == 1) legendRow = legendRow.hierarchy[0];
+        var names = RadarSeriesReader.ReadLegend(legendRow);
+        if (names.Count != 2 || names[0] == names[1]) return false;
+        LastMatchTables.Table table;
+        if (xg)
+        {
+            var stats = ScreenWalker.FindDescendantNamed(content, "StatisticsPanel");
+            var values = NativeTreeQuery.All<SI.Bindable.SIText>(stats)
+                .Where(ElementBridge.IsVisibleInHierarchy).Select(t => ServerText.Clean(t.text)).ToList();
+            if (values.Count != 5 || values.Any(string.IsNullOrWhiteSpace)) return false;
+            string totals = values[3] + " - " + values[4];
+            table = ReadXg(chart, TileXgRecord, names[0], names[1], totals, out string bad, out string note);
+            if (table == null) return Miss("xG match card: " + bad);
+            items.Add(new ScreenWalker.NoteItem { Text = values[0] + " " + values[1] });
+            items.Add(new ScreenWalker.NoteItem { Text = values[2] + " " + totals });
+            items.Add(new ScreenWalker.NoteItem { Text = XgClockNote });
+            if (note != null) items.Add(new ScreenWalker.NoteItem { Text = note });
+        }
+        else
+        {
+            table = ReadMomentum(chart, TileMomentumRecord, names[0], names[1], out string bad);
+            if (table == null) return Miss("momentum match card: " + bad);
+        }
+        items.Add(new ScreenWalker.SyntheticTableItem { Headers = table.Headers, Rows = table.Rows });
+        return true;
     }
 
     // ---------------------------------------------------------------- xG match story
@@ -222,7 +281,8 @@ internal static class LastMatchCharts
         var list = BindingRecords.ListOf(BindingRecords.Field(f, "DataPointList"));
         if (list == null) { reason = "no period list"; return null; }
         int count = list.Count;
-        if (ElementBridge.IsInPanel(el, "OverviewPrototype"))
+        if (ElementBridge.IsInPanel(el, "OverviewPrototype")
+            || ElementBridge.IsInPanel(el, "MatchMomentumCard") && MatchBallLocation.CurrentMatch() != null)
         {
             // The live observation preallocates future periods as zero/Even.
             // The chart's actual drawn series contains only played periods.

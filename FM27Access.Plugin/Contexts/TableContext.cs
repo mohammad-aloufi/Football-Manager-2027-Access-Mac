@@ -10,6 +10,7 @@ internal sealed class TableContext : IContainerContext
 {
     private readonly VisualElement _container;
     private readonly ClassificationCache _cache;
+    private FixtureOutcomeReadiness _fixtureOutcomes;
 
     private static PropertyInfo _listElementProperty;
     private static PropertyInfo _columnHeadersProperty;
@@ -867,7 +868,7 @@ internal sealed class TableContext : IContainerContext
         if (row == null) return (0, null);
         int pending = CountPendingCells(row);
         var model = pending == 0 ? BuildRowModel(row, dataIndex) : null;
-        return model != null && HasUnresolvedControl(model) ? (1, null) : (pending, model);
+        return model != null && HasUnresolvedControl(row, model) ? (1, null) : (pending, model);
     }
 
     /// <summary>
@@ -888,7 +889,9 @@ internal sealed class TableContext : IContainerContext
     public TableRow ReadRow(int dataIndex)
     {
         var row = FindRowByDataIndex(dataIndex);
-        return row == null ? null : BuildRowModel(row, dataIndex);
+        if (row == null) return null;
+        var model = BuildRowModel(row, dataIndex);
+        return IsOutcomePending(row, model) ? null : model;
     }
 
     /// <summary>
@@ -953,7 +956,7 @@ internal sealed class TableContext : IContainerContext
                     continue;
                 }
                 var model = BuildRowModel(row, idx);
-                if (HasUnresolvedControl(model)) continue;
+                if (HasUnresolvedControl(row, model)) continue;
                 result.Add(new KeyValuePair<int, TableRow>(idx, model));
             }
         }
@@ -997,7 +1000,7 @@ internal sealed class TableContext : IContainerContext
         if (row == null) return null;
         if (CountPendingCells(row) != expectedPending) return null;
         var model = BuildRowModel(row, dataIndex);
-        return HasUnresolvedControl(model) ? null : model;
+        return HasUnresolvedControl(row, model) ? null : model;
     }
 
     /// <summary>
@@ -1048,8 +1051,20 @@ internal sealed class TableContext : IContainerContext
     // A row's text binders can finish before its menu caption or the native
     // club-name request for a clause crest. Use the bounded row settle path
     // before caching an incomplete interactive row.
-    private bool HasUnresolvedControl(TableRow row)
+    private bool IsOutcomePending(VisualElement source, TableRow row)
     {
+        if (row.FixturePlayed != true) return false;
+        int index = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs.IndexOf("result");
+        if (index < 0 || index >= row.Cells.Count || row.Cells[index].Elements.Count != 1) return false;
+        var result = row.Cells[index].Elements[0].Text;
+        _fixtureOutcomes ??= new FixtureOutcomeReadiness();
+        return !_fixtureOutcomes.IsSettled(row.DataIndex, source.Pointer, row.NativeIdentity,
+            result, UnityEngine.Time.frameCount);
+    }
+
+    private bool HasUnresolvedControl(VisualElement source, TableRow row)
+    {
+        if (IsOutcomePending(source, row)) return true;
         foreach (var cell in row.Cells)
             foreach (var element in cell.Elements)
             {
@@ -1187,6 +1202,8 @@ internal sealed class TableContext : IContainerContext
             selector.Text = rowModel.SelectionLabel ?? "";
             rowModel.Cells[0].Elements[0] = selector;
         }
+        if (_container.name == "Table" && ElementBridge.IsInPanel(_container, "FullScreenTeamSelection"))
+            DescribeTeamSelection(rowModel, TeamSelectionColumns(_container, rowModel.Cells.Count));
         if (Server.Features.CompetitionStandings.IsOverviewTable(_container))
             rowModel.GoalsAgainst = Server.Features.CompetitionStandings.ReadGoalsAgainst(row);
         if (CalendarFixturePresentation.IsTable(_container))
@@ -1204,6 +1221,8 @@ internal sealed class TableContext : IContainerContext
             Server.OnlineLobbySurface.DescribeManager(columnCells, rowModel, draft: false);
         else if (Server.AdvancedTeamSelection.IsTeamTable(_container))
             Server.AdvancedTeamSelection.DescribeTeam(columnCells, rowModel);
+        else if (_container.name == "NationsTable" && ElementBridge.IsInPanel(_container, "AddRemoveLeaguesGameplayCard"))
+            DescribeLeagueSettings(rowModel);
         else if (rowModel.Cells.Count == 2 && ElementBridge.IsInPanel(_container, "RecruitmentClausesCard"))
         {
             // The clause cell begins with the club crest. The player link in
@@ -1220,6 +1239,24 @@ internal sealed class TableContext : IContainerContext
                 selector[0] = radio;
                 rowModel.SelectionLabel = name;
             }
+        }
+        else if (_container.name == "RoleTable" && _container.parent?.name == "role-list-table-frame"
+            && ElementBridge.IsInPanel(_container, "PlayerReport"))
+            DescribeRoleSelection(rowModel);
+        else if (_container.name == "InMatchplayertable"
+            && ElementBridge.IsInPanel(_container, "MatchPenaltiesTool"))
+            DescribePenaltyControls(rowModel);
+        else if (string.IsNullOrEmpty(_container.name)
+            && ElementBridge.IsInPanel(_container, "MatchOppositionInstructionsTool"))
+            DescribeOpponentInstructions(rowModel);
+        else if (string.IsNullOrEmpty(_container.name) && ElementBridge.IsInPanel(_container, "ActionsList")
+            && ElementBridge.IsInPanel(_container, "PortalMessageBindingRoot"))
+        {
+            var columns = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+            rowModel.HasAdviceReason = columns?.Count == 3 && columns[0] == "subject"
+                && columns[1] == "reason" && columns[2] == "action"
+                && rowModel.Cells.Count == 3 && !string.IsNullOrWhiteSpace(FirstCellText(rowModel.Cells[1]))
+                && rowModel.Cells[2].Elements.Exists(element => element.CanActivate || element.IsDropdown);
         }
         else if (_container.name == "PlayersTable" && ElementBridge.IsInPanel(_container, "SquadLoansCard"))
         {
@@ -1238,7 +1275,235 @@ internal sealed class TableContext : IContainerContext
         }
         else
             DescribeSaveFileSelection(rowModel);
+        DescribeRowDisclosure(rowModel);
         return rowModel;
+    }
+
+    private void DescribeLeagueSettings(TableRow row)
+    {
+        var ids = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+        if (ids?.Count != 3 || row.Cells.Count != 3 || ids[0] != "nation"
+            || ids[1] != "leagueselector" || ids[2] != "setting") return;
+        var nation = NameCellText(row.Cells[0]);
+        if (string.IsNullOrWhiteSpace(nation)) return;
+        // Each country has its own division limit, playability setting
+        // and removal action. Keep the native restriction text and state.
+        row.Cells[1].ControlSubject = nation;
+        var settings = row.Cells[2];
+        settings.ControlSubject = nation;
+        for (int i = 0; i < settings.Elements.Count; i++)
+        {
+            var action = settings.Elements[i];
+            if (!action.CanActivate || action.IsDropdown || string.IsNullOrWhiteSpace(action.Text)) continue;
+            action.Text += ", " + nation;
+            settings.Elements[i] = action;
+        }
+    }
+
+    private void DescribeRowDisclosure(TableRow row)
+    {
+        // A keyboard user can move between radios without reading the rest
+        // of the row. Keep native overrides and use only the relevant cells
+        // from this realized row, never the previously selected record.
+        if (row.Cells.Count < 2 || row.Cells[0].Elements.Count != 1) return;
+        var selector = row.Cells[0].Elements[0];
+        if (!selector.IsSelectionDisclosure || selector.ToggleLabel != null) return;
+        var ids = _container.TryCast<SI.Bindable.StreamedTable>()?.m_columnIDs;
+        if (ids?.Count != row.Cells.Count) return;
+
+        string label = null;
+        if (ids[0] == "default-selection-column")
+        {
+            int person = ids[1] switch
+            {
+                "portrait-name-playingtime" or "portrait-name-job" or "person" or "scout-staff"
+                    or "name-description" or "name-description-captain-icon" => 1,
+                "inf-team" when ids.Count > 2 && ids[2] == "portrait-name-description-large" => 2,
+                _ => -1
+            };
+            if (person >= 0)
+                label = NameCellText(row.Cells[person]);
+            else if (ids.Count == 10 && ids[1] == "rank" && ids[2] == "name" && ids[9] == "score"
+                && _container.name == "ranktable" && ElementBridge.IsInPanel(_container, "HallOfFameCard"))
+            {
+                var rank = FirstCellText(row.Cells[1]);
+                var manager = NameCellText(row.Cells[2]);
+                if (!string.IsNullOrWhiteSpace(rank) && !string.IsNullOrWhiteSpace(manager))
+                    label = rank + ", " + manager;
+            }
+            else if (ids.Count == 8 && ids[1] == "club" && ids[3] == "ip-position"
+                && ids[4] == "oop-position" && ElementBridge.IsInPanel(_container, "TransferRoomOutTool"))
+            {
+                // The same club can advertise several roles, including two
+                // different roles in the same position.
+                var club = NameCellText(row.Cells[1]);
+                var parts = new List<string>();
+                for (int i = 3; i <= 4; i++)
+                    foreach (var element in row.Cells[i].Elements)
+                        if (!string.IsNullOrWhiteSpace(element.Text) && element.Text != "-")
+                            parts.Add(element.Text);
+                if (!string.IsNullOrWhiteSpace(club) && parts.Count > 0)
+                    label = club + ", " + string.Join(", ", parts);
+            }
+        }
+        else if (ids[0] == "selection-column" && ids.Count == 2 && ids[1] == "role"
+            && _container.name?.StartsWith("roles-", StringComparison.Ordinal) == true
+            && ElementBridge.IsInPanel(_container, "NonPlayerReport"))
+        {
+            // The role gauge already pairs the native job title with its
+            // rating. Use the same complete text for its adjacent radio.
+            label = FirstCellText(row.Cells[1]);
+        }
+        else if (ids[0] == "selection-column" && ids.Count > 2)
+        {
+            if (ids[1] == "inf-team" && ids[2] == "name-description-captain-icon")
+                label = NameCellText(row.Cells[2]);
+            else if (ids[1] == "manager" && ids[2] == "team" && ElementBridge.IsInPanel(_container, "JobMarketReport"))
+            {
+                var manager = NameCellText(row.Cells[1]);
+                var team = NameCellText(row.Cells[2]);
+                if (!string.IsNullOrWhiteSpace(team))
+                    label = string.IsNullOrWhiteSpace(manager) ? team : team + ", " + manager;
+            }
+            else if (ids.Count == 5 && ids[1] == "formation" && ids[4] is "chances-for" or "chances-ag"
+                && ElementBridge.IsInPanel(_container, "DataHubFormationAnalysis"))
+                label = FirstCellText(row.Cells[1]);
+        }
+        else if (ids[0] == "selection" && ids.Count > 2)
+        {
+            if (ids[1] == "manager" && ids[2] == "datejoined" && ElementBridge.IsInPanel(_container, "ManagerHistoryCard"))
+                label = NameCellText(row.Cells[1]);
+            else if (ids.Count == 6 && ids[1] == "team" && ids[4] == "vacancy"
+                && ElementBridge.IsInPanel(_container, "JobCentreCard"))
+            {
+                var team = NameCellText(row.Cells[1]);
+                var vacancy = FirstCellText(row.Cells[4]);
+                if (!string.IsNullOrWhiteSpace(team) && !string.IsNullOrWhiteSpace(vacancy))
+                    label = team + ", " + vacancy;
+            }
+        }
+
+        if (label == null && ids.Count is 5 or 6)
+            label = CompetitionDisclosureLabel(row);
+        if (string.IsNullOrWhiteSpace(label)) return;
+        selector.ToggleLabel = label;
+        row.Cells[0].Elements[0] = selector;
+        row.SelectionLabel = label;
+    }
+
+    private string CompetitionDisclosureLabel(TableRow row)
+    {
+        var ids = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+        if (ids[0] == "selection-column" && ids[1] == "position" && ids[2] == "team"
+            && ElementBridge.IsInPanel(_container, "CompetitionSeasonPreviewCard"))
+            return NameCellText(row.Cells[2]);
+        if (ids[0] != "default-selection-column") return null;
+
+        // A player may win the award in several seasons, and competitions
+        // in different nations can share the same name.
+        if (ids[1] == "date" && ids[2] == "team" && ids[3] == "winner"
+            && _container.parent?.name == "PreviousAwardsList"
+            && ElementBridge.IsInPanel(_container, "CompetitionSiteAboutAwardWinnersCard"))
+        {
+            var date = FirstCellText(row.Cells[1]);
+            var winner = NameCellText(row.Cells[3]);
+            return string.IsNullOrWhiteSpace(date) || string.IsNullOrWhiteSpace(winner)
+                ? null : date + ", " + winner;
+        }
+        if (ids[1] == "pos" && ids[2] == "prev" && ids[3] == "name" && ids[4] == "nation"
+            && ElementBridge.IsInPanel(_container, "CompetitionAboutRankingsCard"))
+        {
+            var league = NameCellText(row.Cells[3]);
+            var nation = NameCellText(row.Cells[4]);
+            return string.IsNullOrWhiteSpace(league) || string.IsNullOrWhiteSpace(nation)
+                ? null : league + ", " + nation;
+        }
+        return null;
+    }
+
+    private void DescribeOpponentInstructions(TableRow row)
+    {
+        var ids = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+        if (ids?.Count != row.Cells.Count || ids.Count < 6 || ids[1] != "position") return;
+        bool positions = ids.Count == 6 && ids[2] == "marking-large";
+        bool players = ids.Count == 12 && ids[2] == "name" && ids[6] == "personalised-instructions"
+            && ids[8] == "marking";
+        if (!positions && !players) return;
+        var subject = positions ? FirstCellText(row.Cells[1]) : NameCellText(row.Cells[2]);
+        if (string.IsNullOrWhiteSpace(subject)) return;
+        for (int i = positions ? 2 : 6; i < ids.Count; i++)
+            if (row.Cells[i].Elements.Count == 1 && (row.Cells[i].Elements[0].IsDropdown
+                || row.Cells[i].Elements[0].IsSegmented))
+                row.Cells[i].ControlSubject = subject;
+    }
+
+    private void DescribePenaltyControls(TableRow row)
+    {
+        var ids = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+        if (ids?.Count != row.Cells.Count || ids.Count < 4 || ids[1] != "picked-position"
+            || ids[3] != "portrait-name" || NameCellText(row.Cells[3]) is not { Length: > 0 } player) return;
+        var cell = row.Cells[1];
+        cell.ControlSubject = player;
+        for (int i = 0; i < cell.Elements.Count; i++)
+        {
+            var action = cell.Elements[i];
+            if (!action.CanActivate || action.IsDropdown || string.IsNullOrWhiteSpace(action.Text)) continue;
+            action.Text += ", " + player;
+            cell.Elements[i] = action;
+        }
+    }
+
+    internal static (int Name, int Slots) TeamSelectionColumns(VisualElement table, int count)
+    {
+        var ids = table?.TryCast<SI.Bindable.StreamedTable>()?.m_columnIDs;
+        if (ids?.Count != count || count < 2) return default;
+        int slots = ids[0] switch
+        {
+            "overview-position" or "picked-position" => 1,
+            "ip-position" when ids[1] == "oop-position" => 2,
+            _ => 0
+        };
+        if (slots == 0) return default;
+        int name = ids.IndexOf("name");
+        if (name < slots) return default;
+        for (int i = name + 1; i < count; i++)
+            if (ids[i] == "name") return default;
+        return (name, slots);
+    }
+
+    private static void DescribeTeamSelection(TableRow row, (int Name, int Slots) columns)
+    {
+        // The position and bench menus have identical faces on unpicked
+        // rows. Use the same player's name and position as row selection.
+        if (columns.Slots == 0 || string.IsNullOrEmpty(row.SelectionLabel)
+            || NameCellText(row.Cells[columns.Name]) is not { } player
+            || (row.SelectionLabel != player && !row.SelectionLabel.StartsWith(player + ", ", StringComparison.Ordinal)))
+            return;
+        for (int i = 0; i < columns.Slots; i++)
+        {
+            var cell = row.Cells[i];
+            if (cell.Elements.Count == 0 || !cell.Elements[0].IsDropdown) continue;
+            cell.ControlSubject = columns.Slots == 1 ? row.SelectionLabel : player;
+            cell.PhaseSlot = columns.Slots == 2;
+        }
+    }
+
+    private void DescribeRoleSelection(TableRow row)
+    {
+        // Several roles can have the same rating. The native role-name
+        // column identifies the selection in both possession modes.
+        var columns = _container.Cast<SI.Bindable.StreamedTable>().m_columnIDs;
+        if (columns?.Count != 3 || columns[0] != "selection" || columns[1] != "star-rating"
+            || columns[2] != "role-name" || row.Cells.Count != 3
+            || row.Cells[0].Elements.Count != 1 || !row.Cells[0].Elements[0].IsSelectionDisclosure)
+            return;
+        var role = row.Cells[2];
+        if (role.Elements.Count != 1 || CellHasControl(role)
+            || FirstCellText(role) is not { } name) return;
+        var selector = row.Cells[0].Elements[0];
+        selector.ToggleLabel = name;
+        row.Cells[0].Elements[0] = selector;
+        row.SelectionLabel = name;
     }
 
     private void DescribeSaveFileSelection(TableRow row)
@@ -1276,6 +1541,9 @@ internal sealed class TableContext : IContainerContext
                     var reference = Server.BindingRecords.ReferenceIdentity(
                         binding?.Get()?.TryCast<SI.Interop.InteropReference>());
                     if (reference != null) return reference;
+                    if (_container.parent?.name == "PreviousAwardsList"
+                        && ElementBridge.IsInPanel(_container, "CompetitionSiteAboutAwardWinnersCard"))
+                        return AwardIdentity(binding);
                     // Only the demonstrated taker component has the type/side
                     // schema. Other inline rows (including team-talk reactions)
                     // retain their own actual player/team reference context.
@@ -1285,6 +1553,27 @@ internal sealed class TableContext : IContainerContext
                 }
         }
         return null;
+    }
+
+    // An award edition binds a list of placing records. The same person
+    // can win more than once. Require the edition and the first winner's
+    // actual references, even when the list has scrolled past that row.
+    private static string AwardIdentity(SI.Core.TypedValue binding)
+    {
+        var record = Server.BindingRecords.RecordOf(binding);
+        if (record == null) return null;
+        var season = Server.BindingRecords.TextOf(Server.BindingRecords.ReadField(record, "DisplayString"));
+        var winners = Server.BindingRecords.ListOf(Server.BindingRecords.ReadField(record, "Winners"));
+        if (string.IsNullOrWhiteSpace(season) || winners == null || winners.Count == 0
+            || Server.BindingRecords.NumberOf(Server.BindingRecords.ReadField(record, "WinnersCount")) != winners.Count)
+            return null;
+        var winner = Server.BindingRecords.RecordOf(winners[0]);
+        if (winner == null) return null;
+        var player = Server.BindingRecords.PersonOf(Server.BindingRecords.ReadField(winner, "Person"));
+        var team = Server.BindingRecords.TeamOf(Server.BindingRecords.ReadField(winner, "Team"));
+        var personId = Server.BindingRecords.ReferenceIdentity(player);
+        var teamId = Server.BindingRecords.ReferenceIdentity(team);
+        return personId == null || teamId == null ? null : "award|" + season + "|" + personId + "|" + teamId;
     }
 
     // Called after realizing the row in the SAME main-thread dispatch as its
@@ -1616,6 +1905,18 @@ internal sealed class TableContext : IContainerContext
         }
     }
 
+    private bool? RosterRowEnabled(int index)
+    {
+        var row = FindRowByDataIndex(index);
+        if (row == null || CountPendingCells(row) != 0) return null;
+        var cells = CollectColumnCells(row);
+        if (cells.Count == 0) return null;
+        var stops = FindVisibleStops(cells[0]);
+        if (stops.Count != 1 || stops[0] is not ToggleAdapter { IsManySelectRowSelector: true } toggle)
+            return null;
+        return toggle.BackingElement.enabledInHierarchy;
+    }
+
     /// <summary>
     /// Selects every row through the list's own range-selection entry - anchor row 0, then the
     /// shift-click range to the last row (<c>UpdateSelection(selectRange: true)</c>), so the game's
@@ -1629,27 +1930,74 @@ internal sealed class TableContext : IContainerContext
         int rows = RowCount();
         if (rows == 0) return "no rows";
         if (rows < 0) return Speech.Degrade.Value("table select all: row count unreadable");
-        return SelectRowRange(0, rows - 1);
+        return SelectAvailableRange(0, rows - 1);
     }
 
-    public string SelectPageRows(int page, int pageSize)
+    public string SelectPageRows(int page, int pageSize, int expectedPages, int visibleRows)
     {
         int rows = RowCount();
         if (rows == 0) return "no rows";
         if (rows < 0) return Speech.Degrade.Value("table select page: row count unreadable");
         var (start, count) = TablePaging.Window(rows, pageSize, page);
-        return SelectRowRange(start, start + count - 1);
+        if (TablePaging.PageCount(rows, pageSize) != expectedPages || count != visibleRows)
+            return "The table page changed. Refresh before selecting rows.";
+        return SelectAvailableRange(start, start + count - 1);
     }
 
-    private string SelectRowRange(int first, int last)
+    private string SelectAvailableRange(int first, int last)
+    {
+        if (!ElementBridge.IsInPanel(_container, "TeamTalkPanel")
+            && !ElementBridge.IsInPanel(_container, "MatchPenaltiesTool"))
+            return SelectRowRange(first, last);
+
+        // The native range command can include disabled substitutes or
+        // players already in the penalty order. Read every selector first.
+        var eligible = new List<int>();
+        for (int i = first; i <= last; i++)
+        {
+            bool? enabled = RosterRowEnabled(i);
+            if (enabled == null) return "The player list is changing. Refresh before selecting rows.";
+            if (enabled.Value) eligible.Add(i);
+        }
+        if (eligible.Count == 0) return "No players available.";
+        int start = eligible[0], end = eligible[^1];
+        return SelectRowRange(start, end, eligible.Count == end - start + 1 ? null : eligible);
+    }
+
+    private string SelectRowRange(int first, int last, List<int> eligible = null)
     {
         var virtList = GetVirtualisedList();
         if (virtList == null) return Speech.Degrade.Value("table select: list gone");
         var vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
+        if (vl.SelectionMode != SI.UI.VirtualisedList.SelectionModes.Many)
+            return "This table no longer supports multiple selection. Refresh.";
         var controller = vl.Controller;
         if (controller == null) return Speech.Degrade.Value("table select: no controller");
-        controller.UpdateSelection(false, false, first);
-        controller.UpdateSelection(false, true, last);
+        try
+        {
+            controller.UpdateSelection(false, false, first);
+            // A refused anchor leaves the previous selection in place. Extending
+            // from that anchor could select rows outside the requested page.
+            if (eligible != null)
+            {
+                // Ctrl-select the remaining players individually across gaps.
+                // Stop on a refused anchor or a changed selection.
+                for (int i = 1; i < eligible.Count; i++)
+                {
+                    var selectedRows = vl.SelectionInternal;
+                    if (selectedRows == null || selectedRows.Count != i
+                        || !selectedRows.Contains(eligible[i - 1]) || selectedRows.Contains(eligible[i])
+                        || RosterRowEnabled(eligible[i]) != true) break;
+                    controller.UpdateSelection(true, false, eligible[i]);
+                }
+            }
+            else if (first != last && vl.SelectionInternal is { Count: 1 } anchor && anchor[0] == first)
+                controller.UpdateSelection(false, true, last);
+        }
+        catch (System.Exception ex)
+        {
+            Speech.Degrade.Note($"table range selection interrupted ({ex.GetType().Name})");
+        }
         int selected = SelectedCount(vl);
         return selected < 0 ? "selected count unavailable, review the checkboxes"
             : $"{selected} selected";
@@ -1661,7 +2009,13 @@ internal sealed class TableContext : IContainerContext
         var virtList = GetVirtualisedList();
         if (virtList == null) return Speech.Degrade.Value("table clear selection: list gone");
         var vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
-        vl.ClearSelection();
+        if (vl.SelectionMode != SI.UI.VirtualisedList.SelectionModes.Many)
+            return "This table no longer supports multiple selection. Refresh.";
+        try { vl.ClearSelection(); }
+        catch (System.Exception ex)
+        {
+            Speech.Degrade.Note($"table clear selection interrupted ({ex.GetType().Name})");
+        }
         int selected = SelectedCount(vl);
         if (selected == 0) return "selection cleared";
         return selected < 0 ? "selected count unavailable, review the checkboxes"
@@ -1674,18 +2028,16 @@ internal sealed class TableContext : IContainerContext
     // if that path breaks too.
     private static int SelectedCount(SI.UI.VirtualisedList vl)
     {
-        try
-        {
-            var sel = vl.Selection;
-            if (sel == null) return -1;
-            return sel.Cast<SI.UI.Selection<int>>().Count;
-        }
+        try { return ReadSelectedCount(vl); }
         catch (System.Exception e)
         {
             Speech.Degrade.Note($"table selected count unreadable ({e.GetType().Name})");
             return -1;
         }
     }
+
+    private static int ReadSelectedCount(SI.UI.VirtualisedList list)
+        => list.Selection?.Cast<SI.UI.Selection<int>>().Count ?? -1;
 
     /// <summary>
     /// Selects the row at <paramref name="dataIndex"/> through the list's own index-addressed selection
@@ -1694,23 +2046,69 @@ internal sealed class TableContext : IContainerContext
     /// container directly and the index is the stored data index, so there is NO ScrollTo and no element
     /// re-realisation — it cannot be defeated by a recycled row's stale worldBound or a shared-scroll
     /// shift. Sets <paramref name="label"/> to the row's selection label for the announcement when the
-    /// row happens to be realised (best-effort, no scroll). False if the list or its controller is gone.
+    /// row happens to be realised (best-effort, no scroll). False if the selected index is unconfirmed.
     /// </summary>
     public bool SelectRow(int dataIndex, out string label)
     {
         label = null;
-        var virtList = GetVirtualisedList();
-        if (virtList == null) return false;
-        var vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
-        var controller = vl.Controller;
-        if (controller == null) return false;
-        controller.UpdateSelection(false, false, dataIndex);
-        label = ReadRow(dataIndex)?.SelectionLabel;
+        if (!IssueRowSelection(dataIndex, out var vl)) return false;
+        if (ReadSelection(vl, dataIndex, many: false).Selected != true) return false;
+        try { label = ReadRow(dataIndex)?.SelectionLabel; }
+        catch (System.Exception ex)
+        {
+            Speech.Degrade.Note($"table disclosure label unavailable ({ex.GetType().Name})");
+        }
         return true;
     }
 
+    // History restoration observes the selected fixture independently over
+    // subsequent frames. Its initial call only needs to issue the selection.
+    internal bool IssueRowSelection(int dataIndex, out SI.UI.VirtualisedList vl)
+    {
+        vl = null;
+        var virtList = GetVirtualisedList();
+        if (virtList == null) return false;
+        vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
+        var controller = vl.Controller;
+        if (controller == null || dataIndex < 0 || dataIndex >= RowCount()
+            || vl.SelectionMode is not (SI.UI.VirtualisedList.SelectionModes.One or SI.UI.VirtualisedList.SelectionModes.ExactlyOne)
+            || !vl.IsItemSelectable(dataIndex)) return false;
+        try { controller.UpdateSelection(false, false, dataIndex); }
+        catch (System.Exception ex)
+        {
+            Speech.Degrade.Note($"table disclosure interrupted ({ex.GetType().Name})");
+        }
+        return true;
+    }
+
+    // Re-read the count and indices together after an interrupted observation.
+    // Neither a disagreement nor a missing selection is evidence of a change.
+    private static (int Count, bool? Selected) ReadSelection(SI.UI.VirtualisedList list, int index, bool many)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                var mode = list.SelectionMode;
+                if (many ? mode != SI.UI.VirtualisedList.SelectionModes.Many
+                    : mode is not (SI.UI.VirtualisedList.SelectionModes.One or SI.UI.VirtualisedList.SelectionModes.ExactlyOne))
+                    break;
+                int count = many ? ReadSelectedCount(list) : 1;
+                if (count < 0) break;
+                var selected = list.SelectionInternal;
+                if (selected == null || selected.Count != count) break;
+                return (count, many ? selected.Contains(index) : selected[0] == index);
+            }
+            catch (System.Exception ex)
+            {
+                Speech.Degrade.Note($"table selection unreadable ({ex.GetType().Name})");
+                if (ex is System.ObjectDisposedException or System.TimeoutException) break;
+            }
+        }
+        return (-1, null);
+    }
+
     // FM26 0.2.17: use the native ctrl-click entry for Many-mode row selectors.
-    // Read the selection count back; a dispatch alone never confirms a change.
     public bool ToggleRowSelection(int dataIndex, out bool? nowSelected, out string label)
     {
         nowSelected = null;
@@ -1720,17 +2118,33 @@ internal sealed class TableContext : IContainerContext
         var vl = new SI.UI.VirtualisedList(((Il2CppSystem.Object)virtList).Pointer);
         if (vl.SelectionMode != SI.UI.VirtualisedList.SelectionModes.Many) return false;
         var controller = vl.Controller;
-        if (controller == null || dataIndex < 0 || dataIndex >= RowCount()) return false;
-        int before = SelectedCount(vl);
-        controller.UpdateSelection(true, false, dataIndex);
-        int after = SelectedCount(vl);
-        if (before >= 0 && after >= 0 && after != before) nowSelected = after > before;
+        if (controller == null || dataIndex < 0 || dataIndex >= RowCount()
+            || !vl.IsItemSelectable(dataIndex)) return false;
+        var before = ReadSelection(vl, dataIndex, many: true);
+        try { controller.UpdateSelection(true, false, dataIndex); }
+        catch (System.Exception ex)
+        {
+            // An interrupted callback can leave the native selection changed.
+            Speech.Degrade.Note($"table selection callback interrupted ({ex.GetType().Name})");
+        }
+        var after = ReadSelection(vl, dataIndex, many: true);
+        if (before.Selected.HasValue && after.Selected.HasValue && before.Selected != after.Selected
+            && after.Count - before.Count == (after.Selected.Value ? 1 : -1))
+            nowSelected = after.Selected;
         if (nowSelected == null) return true;
-        var row = FindRowByDataIndex(dataIndex);
-        if (row != null)
-            label = _container.name == "playertable" && ElementBridge.IsInPanel(_container, "PlayerSearchReport")
-                ? BuildSelectionLabel(CollectColumnCells(row), null)
-                : BuildRowModel(row, dataIndex).SelectionLabel;
+        try
+        {
+            var row = FindRowByDataIndex(dataIndex);
+            if (row != null)
+                label = _container.name == "playertable" && ElementBridge.IsInPanel(_container, "PlayerSearchReport")
+                    ? BuildSelectionLabel(CollectColumnCells(row), null)
+                    : BuildRowModel(row, dataIndex).SelectionLabel;
+        }
+        catch (System.Exception ex)
+        {
+            // A recycled label is optional once the selection count has changed.
+            Speech.Degrade.Note($"table selection label unavailable ({ex.GetType().Name})");
+        }
         return true;
     }
 
@@ -1874,6 +2288,7 @@ internal sealed class TableRow
     public string NativeIdentity;
     public string GroupLabel;
     public bool? FixturePlayed;
+    public bool HasAdviceReason;
     public int? GoalsAgainst;
     public List<TableCell> Cells = new();
     // The row's selection-checkbox name ("<entity>, <position>"), or null on rows with no name cell
@@ -1889,6 +2304,8 @@ internal sealed class TableCell
     // Nothing to read, and no text in the game either. The game may still fill it in (see LateCells).
     public bool Blank;
     public bool PlayerSwapFirst;
+    public string ControlSubject;
+    public bool PhaseSlot;
     // The squad "Inf" column's status flags, read off the game's ExpandingList rather than walked:
     // it parents only its first badge into the tree and builds the rest in a hover popup. Null when
     // the cell holds no such widget (every other column). Unreadable means the widget was there but

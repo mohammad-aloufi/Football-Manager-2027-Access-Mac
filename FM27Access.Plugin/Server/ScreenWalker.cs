@@ -527,7 +527,8 @@ internal static class ScreenWalker
             // still the first item of the native group, ahead of the number.
             var source = item is StopItem s ? s.Element
                 : item is JoinedTextItem joined && joined.Parts.Count > 0 ? joined.Parts[0] : null;
-            var backing = (source as Adapters.PluginAdapterBase)?.BackingElement;
+            var backing = (item as NativeFormTableItem)?.Source
+                ?? (source as Adapters.PluginAdapterBase)?.BackingElement;
             if (backing == null) continue;
             if (matchInfo == null && AncestorNameContains(backing, "CompInfo")) matchInfo = item;
             else if (homeStarters == null && AncestorNameContains(backing, "HomeStarters")) homeStarters = item;
@@ -1036,7 +1037,17 @@ internal static class ScreenWalker
         foreach (var item in items)
         {
             if (item is not TableItem t || t.Headers == null || t.Headers.Count == 0) continue;
-            t.DisplayOrder = ComputeColumnOrder(t.Headers, moves, panelName);
+            // This view uses localized headers. Its native column IDs are
+            // stable across languages and preserve the original cell index.
+            var columns = panelName is "FullScreenTeamSelection" or "MatchTactics"
+                ? Contexts.TableContext.TeamSelectionColumns(t.Table, t.Headers.Count) : default;
+            if (columns.Name > columns.Slots)
+            {
+                t.DisplayOrder = Enumerable.Range(0, t.Headers.Count).ToArray();
+                Array.Copy(t.DisplayOrder, columns.Slots, t.DisplayOrder, columns.Slots + 1, columns.Name - columns.Slots);
+                t.DisplayOrder[columns.Slots] = columns.Name;
+            }
+            else t.DisplayOrder = ComputeColumnOrder(t.Headers, moves, panelName);
         }
     }
 
@@ -1989,6 +2000,7 @@ internal static class ScreenWalker
                 if (t.Rows == null || into.Rows == null) continue;
                 if (!SameColumns(into, t)) continue;
                 into.Rows.AddRange(t.Rows);
+                into.Truncated |= t.Truncated;
                 items.RemoveAt(i);
             }
 
@@ -2955,7 +2967,7 @@ internal static class ScreenWalker
         return false;
     }
 
-    private static VisualElement FindAncestorNamed(VisualElement el, string name)
+    internal static VisualElement FindAncestorNamed(VisualElement el, string name)
     {
         for (var p = el; p != null; p = p.hierarchy.parent)
             if (string.Equals(p.name, name, StringComparison.Ordinal)) return p;
@@ -5083,6 +5095,11 @@ internal static class ScreenWalker
         // their native menu actions. The original generic adapters own them.
         if (elName == "SecondaryNavigationTabs" && Adapters.BookmarkBar.Module()?.m_currentMainTab.Value != null)
             return;
+        // During a tunnel interview the title bar remains mounted behind
+        // the player report. Its hidden tab list retains an item count but
+        // cannot realise a row or respond to paging.
+        if (elName is "PrimaryNavigationBar" or "SecondaryTabsList" && ElementBridge.IsInPanel(el, "OverviewTitleBar")
+            && !ElementBridge.IsVisibleInHierarchy(el)) return;
 
         // The game's bookmark strip is retired on the HTML surface: the Ctrl chords open MOD
         // bookmarks (ModBookmarks, edited below), so the strip's buttons are clutter the page
@@ -5288,10 +5305,13 @@ internal static class ScreenWalker
         // score heading. Same team-name gate, so a non-scoreboard never matches.
         if (elName == "scorebar"
             || (elTypeName == "DynamicItem" && HasAncestorNamed(el, "ScoreBug") && MatchWatcher.HasTeamNames(el))
+            || (elName == "EFLShared" && MatchWatcher.HasTeamNames(el)
+                && (ElementBridge.IsInPanel(el, "TeamTalkHeaderPanel")
+                    || ElementBridge.IsInPanel(el, "ContinuePanel") && HasAncestorNamed(el, "SIVisible_MatchStatePeriod_ABSOLUTE")))
             || (elTypeName == "BindingExpect" && elName != null && elName.StartsWith("BindingExpect_Scoreboard_", StringComparison.Ordinal)
                 && MatchWatcher.HasTeamNames(el)))
         {
-            items.Add(new ScoreboardItem { Line = MatchWatcher.ComposeScoreLine(el) });
+            items.Add(new ScoreboardItem { ReadAt = NativeValueRevision.Next(), Line = MatchWatcher.ComposeScoreLine(el) });
             return;
         }
 
@@ -5473,6 +5493,8 @@ internal static class ScreenWalker
             return;
         }
 
+        if (elName == "Body-SIAnimation" && MatchReportTiles.TryEmitEntranceLineup(el, items, child =>
+            { var parts = new List<RenderItem>(); WalkRec(child, null, parts); return parts; })) return;
         if (elName == "LeagueTable" && MatchReportTiles.TryEmitPreMatchLeague(el, items)) return;
 
         // An attributes list — a streamed list whose realized rows are clickable attribute rows
@@ -5505,12 +5527,13 @@ internal static class ScreenWalker
                 });
                 return;
             }
-            var viewerEvents=MatchReportTiles.TryReadTeamIncidentList(el);
+            var viewerEvents = MatchReportTiles.TryReadIncidentCard(el) ?? MatchReportTiles.TryReadTeamIncidentList(el);
             if(viewerEvents!=null)
             {
                 ListWindowSurface.AppendChrome(items,el,ListWindowSurface.Labels.Generic);
                 items.Add(new SyntheticTableItem{Headers=viewerEvents.Headers,Rows=viewerEvents.Rows,
-                    RowHeader=viewerEvents.RowHeader,RowActions=viewerEvents.RowActions,Provisional=viewerEvents.Provisional});
+                    RowHeader=viewerEvents.RowHeader,RowActions=viewerEvents.RowActions,Provisional=viewerEvents.Provisional,
+                    DescribeRowActions = viewerEvents.DescribeRowActions});
                 return;
             }
             var managerHistory=ManagerHistoryRows.TryRead(el);
@@ -5556,7 +5579,13 @@ internal static class ScreenWalker
             var attrRows = TryCollectAttributeRows(el);
             if (attrRows != null && attrRows.Count > 0)
             {
-                items.Add(new AttributeTableItem { List = el, Rows = attrRows });
+                string group = null;
+                if (ElementBridge.IsInPanel(el, "PlayerReport") && el.parent is { } frame
+                    && frame.hierarchy.childCount == 3 && frame.hierarchy[2].Pointer == el.Pointer
+                    && frame.hierarchy[0].TryCast<SI.Bindable.SIText>() is { } heading
+                    && ElementBridge.IsVisibleInHierarchy(heading))
+                    group = CleanOrNull(ReadSITextValue(heading));
+                items.Add(new AttributeTableItem { List = el, Rows = attrRows, Group = group });
                 return;
             }
             // The Delegation tab's responsibility groups. Emit the whole section as one table read
@@ -5702,6 +5731,13 @@ internal static class ScreenWalker
             }
         }
 
+        if (elTypeName == "FMSetPiecesPitchWidget" && SetPieceInstructions.InEditor(el))
+        {
+            var pitch = SetPieceInstructions.ReadPitchPlayers(el, child =>
+            { var parts = new List<RenderItem>(); WalkRec(child, null, parts); return parts; });
+            if (pitch != null) { items.Add(pitch); return; }
+        }
+
         // The set-piece pitch preview's Left/Right pair (a Tab-Buttons template, tick child on
         // the selected side) flips which side of the pitch the preview draws. The game names
         // neither button set nor purpose, so a concise mod label says what the pair changes.
@@ -5829,7 +5865,8 @@ internal static class ScreenWalker
             try { chartSeries = FinanceChartReader.TryReadAll(el); }
             catch (Exception ex) { Log.Warn($"[AccessibilityServer] Date-plotted chart read failed: {ex.Message}"); }
             if (chartSeries != null && chartSeries.Count > 0)
-                items.Add(new ValueChartItem { Title = EnclosingHeading(items), Series = chartSeries, Chart = el });
+                items.Add(new ValueChartItem { Title = FinanceChartReader.CardTitle(el) ?? EnclosingHeading(items),
+                    Series = chartSeries, Chart = el });
             else
                 items.Add(new NoteItem { Text = Degrade.Unreadable + " chart" });
             return;
@@ -7538,6 +7575,8 @@ internal static class ScreenWalker
             }
 
             var paged = PageMatchTiles(fixturesList, tiles, out string path, out int page, out int pageCount);
+            var dateNote = CompetitionFixtureTable.LatestScoresDateNote(fixturesList, tiles.Count);
+            if (dateNote != null) items.Add(new NoteItem { Text = dateNote });
             var rows = new List<MatchRow>(paged.Count);
             foreach (var tile in paged)
             {
@@ -7756,12 +7795,12 @@ internal static class ScreenWalker
         row.HomeTeam = BuildTeamAdapter(home);
         var homePos = FindDescendantNamed(home, "HomeLeaguePositionAndNation");
         row.HomePosition = homePos != null ? ReadFirstText(homePos) : null;
-        row.HomeScorers = CollectScorers(home);
+        row.HomeScorers = CollectScorers(home, row.HomeAttempts);
 
         row.AwayTeam = BuildTeamAdapter(away);
         var awayPos = FindDescendantNamed(away, "AwayLeaguePositionAndNation");
         row.AwayPosition = awayPos != null ? ReadFirstText(awayPos) : null;
-        row.AwayScorers = CollectScorers(away);
+        row.AwayScorers = CollectScorers(away, row.AwayAttempts);
 
         // Skip the subtrees already represented by a dedicated column (teams, status, score). The
         // score cell in particular is a switch that toggles between the score/"vs" and a hidden
@@ -7854,27 +7893,33 @@ internal static class ScreenWalker
     // The goalscorers on one side: each entry is a small frame carrying an "IncidentIcon" plus the
     // player name and the minute (e.g. "John McGinn", "48'"; penalties read "pen 86'"). The two
     // texts come out in document order (name then minute) on both the home and away layouts.
-    private static List<(string Name, string Minute)> CollectScorers(VisualElement teamFrame)
+    private static List<(string Name, string Minute)> CollectScorers(VisualElement teamFrame,
+        List<(string Name, bool Scored)> attempts)
     {
         var list = new List<(string, string)>();
-        CollectScorersRec(teamFrame, list);
+        CollectScorersRec(teamFrame, list, attempts);
         return list;
     }
 
-    private static void CollectScorersRec(VisualElement el, List<(string, string)> list)
+    private static void CollectScorersRec(VisualElement el, List<(string, string)> list,
+        List<(string Name, bool Scored)> attempts)
     {
         if (!ElementBridge.IsVisible(el)) return;
         if (HasChildNamed(el, "IncidentIcon"))
         {
             var texts = new List<string>(2);
             CollectTexts(el, texts, 2);
-            if (texts.Count > 0)
-                list.Add((texts[0], texts.Count > 1 ? texts[1] : ""));
+            if (texts.Count == 0) return;
+            string minute = texts.Count > 1 ? texts[1] : "";
+            var icon = FindChildNamed(el, "IncidentIcon");
+            if (MatchIncidentLabel.ShootoutAttempt(Adapters.SpriteHelper.ReadSpriteName(icon), minute) is bool scored)
+                attempts.Add((texts[0], scored));
+            else list.Add((texts[0], minute));
             return;
         }
         int n = el.hierarchy.childCount;
         for (int i = 0; i < n; i++)
-            CollectScorersRec(el.hierarchy[i], list);
+            CollectScorersRec(el.hierarchy[i], list, attempts);
     }
 
     // --- Tree read helpers (fixtures) ---
@@ -9419,6 +9464,7 @@ internal static class ScreenWalker
 
     internal sealed class ScoreboardItem : RenderItem
     {
+        public long ReadAt;
         public string Line;
     }
 
@@ -9609,6 +9655,7 @@ internal static class ScreenWalker
     internal sealed class AttributeTableItem : RenderItem
     {
         public VisualElement List;
+        public string Group;
         public List<Adapters.AttributeRowAdapter> Rows;
     }
 
@@ -9673,6 +9720,7 @@ internal static class ScreenWalker
 
     internal sealed class NativeFormTableItem : RenderItem
     {
+        public VisualElement Source;
         public string[] Headers;
         public List<List<List<RenderItem>>> Rows;
         public int RowHeader;
@@ -9691,6 +9739,7 @@ internal static class ScreenWalker
         // that player), rendered as a button carrying the cell's text; null for a plain text table
         // or a row with no action.
         public List<IAccessibleElement> RowActions;
+        public bool DescribeRowActions;
     }
 
     // A set-piece category's instruction chips as one editable table (slot, instruction select,
@@ -9936,7 +9985,8 @@ internal static class ScreenWalker
             Context = ctx,
             Headers = ctx.GetHeaders(),
             Caption = Adapters.CalendarFixturePresentation.TableCaption(table)
-                ?? Adapters.CompetitionStatsCategoryAdapter.ResultsTableLabel(table),
+                ?? Adapters.CompetitionStatsCategoryAdapter.ResultsTableLabel(table)
+                ?? FinanceChartReader.CardTitle(table),
             Path = ServerHandles.IdentityPath(table),
             MultiSelect = ctx.IsMultiSelect(),
         };
@@ -10067,6 +10117,8 @@ internal static class ScreenWalker
         public List<IAccessibleElement> AwayTeamExtra;
         public List<(string Name, string Minute)> HomeScorers;
         public List<(string Name, string Minute)> AwayScorers;
+        public readonly List<(string Name, bool Scored)> HomeAttempts = new();
+        public readonly List<(string Name, bool Scored)> AwayAttempts = new();
         // Per-match interactive controls the dedicated columns don't cover (attend checkbox, options
         // dropdown, view-match button, ...), so consolidating the tile never drops an action.
         public List<IAccessibleElement> Options;

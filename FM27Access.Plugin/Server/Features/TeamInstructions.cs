@@ -660,22 +660,36 @@ internal static class TeamInstructions
                     return "The instruction menu did not open. Refresh the screen.";
                 }
 
-                bool invoked = MainThreadDispatcher.Invoke(() =>
+                bool verify = MainThreadDispatcher.Invoke(() =>
                 {
-                    if (!handle.TryValidate(out _)) return false;
-                    var menu = Adapters.ContextMenuOpener.PendingMenu();
-                    bool ok = menu != null && ContextMenuSurface.InvokeEntryByName(menu, target);
-                    ContextMenuSurface.Close();
-                    return ok;
+                    try
+                    {
+                        if (ServerHandles.ValidateScreen(expectedScreen) != null || !handle.TryValidate(out _)) return false;
+                        var menu = Adapters.ContextMenuOpener.PendingMenu();
+                        if (menu == null) return false;
+                        try { return ContextMenuSurface.InvokeEntryByName(menu, target); }
+                        catch (Exception ex)
+                        {
+                            // The interaction may have written the value before throwing.
+                            ServerText.LogBackground("instruction callback interrupted: " + ex.Message);
+                            return true;
+                        }
+                    }
+                    finally
+                    {
+                        try { ContextMenuSurface.Close(); }
+                        catch (Exception ex) { ServerText.LogBackground("instruction menu close failed: " + ex.Message); }
+                    }
                 });
-                if (!invoked)
+                if (!verify)
                     return $"Could not find \"{target}\" in the instruction menu. Refresh the screen.";
 
                 // The binding write lands asynchronously; confirm against the live cell before
                 // claiming success, so the page can never show a value the game rejected.
-                if (WaitFor(() => ReadLiveValue(handle.Instruction, handle.NativeContext) == target, VerifyBudgetMs))
+                if (ConfirmSetting(() => ServerHandles.ValidateScreen(expectedScreen) == null
+                    && ReadLiveValue(handle.Instruction, handle.NativeContext) == target))
                     return "ok";
-                return $"The game did not apply {target}. Refresh the screen.";
+                return $"Could not confirm {target}. Check the current setting before trying again.";
             }
             finally
             {
@@ -715,12 +729,12 @@ internal static class TeamInstructions
             string suffix = PairSuffix(handle.Options);
             if (suffix == null) return "Could not identify the setting. Refresh the screen.";
 
-            return WithPairEditor(handle, () =>
+            return WithPairEditor(handle, currentEditor =>
             {
                 // The card's texts bind asynchronously after the panel appears; poll for the
                 // summary line rather than trusting the first read.
                 int idx = -1;
-                WaitFor(() => (idx = ReadEditorIndex(suffix, handle.Options)) >= 0, VerifyBudgetMs);
+                WaitFor(() => (idx = ReadEditorIndex(currentEditor(), suffix, handle.Options)) >= 0, VerifyBudgetMs);
                 return idx >= 0 ? "idx:" + idx : "Could not read the current value. Refresh the screen.";
             });
         }
@@ -753,34 +767,37 @@ internal static class TeamInstructions
             if (suffix == null || otherSuffix == null)
                 return "Could not identify the setting. Refresh the screen.";
 
-            return WithPairEditor(handle, () =>
+            return WithPairEditor(handle, currentEditor =>
             {
                 // Wait for the card's async text fill (the summary lines are the readiness
                 // signal for the option buttons too), and take the primary half's current index
                 // as a guard: a mis-scoped click (which would silently change the OTHER setting)
                 // is caught, not swallowed.
                 int primaryBefore = -1;
-                WaitFor(() => (primaryBefore = ReadEditorIndex(otherSuffix, primary)) >= 0, VerifyBudgetMs);
+                WaitFor(() => (primaryBefore = ReadEditorIndex(currentEditor(), otherSuffix, primary)) >= 0, VerifyBudgetMs);
 
                 var targetOption = handle.Options[optIndex];
                 string clickErr = MainThreadDispatcher.Invoke(() =>
                 {
-                    var btn = FindEditorOptionButton(suffix, otherSuffix, targetOption);
+                    var btn = FindEditorOptionButton(currentEditor(), suffix, otherSuffix, targetOption);
                     if (btn == null) return $"Could not find \"{target}\" in the editor. Refresh the screen.";
-                    btn.Cast<SI.Bindable.SIButton>().SimulateButtonClick();
+                    if (!btn.enabledInHierarchy) return $"The option \"{target}\" is disabled.";
+                    var button = btn.Cast<SI.Bindable.SIButton>();
+                    try { button.SimulateButtonClick(); }
+                    catch (Exception ex) { ServerText.LogBackground("paired instruction callback interrupted: " + ex.Message); }
                     return null;
                 });
                 if (clickErr != null) return clickErr;
 
                 // The editor's own summary line ("<half> - <option>") is the verification: it
                 // reads the committed binding back, so success here is the game's word.
-                if (!WaitFor(() => ReadEditorIndex(suffix, handle.Options) == optIndex, VerifyBudgetMs))
-                    return $"The game did not apply {target}. Refresh the screen.";
+                if (!ConfirmSetting(() => ReadEditorIndex(currentEditor(), suffix, handle.Options) == optIndex))
+                    return $"Could not confirm {target}. Check the current setting before trying again.";
                 // The card re-renders after a commit, so the guard read polls like every other
                 // card read; a summary line that never returns is unreadable, not a change, and
                 // must not fail a commit the target verify already confirmed.
                 int primaryAfter = -1;
-                WaitFor(() => (primaryAfter = ReadEditorIndex(otherSuffix, primary)) >= 0, VerifyBudgetMs);
+                ConfirmSetting(() => (primaryAfter = ReadEditorIndex(currentEditor(), otherSuffix, primary)) >= 0);
                 if (primaryBefore >= 0 && primaryAfter >= 0 && primaryAfter != primaryBefore)
                     return "The paired setting changed unexpectedly. Check both values.";
                 if (primaryAfter < 0)
@@ -795,9 +812,26 @@ internal static class TeamInstructions
         }
     }
 
+    private static bool ConfirmSetting(Func<bool> read)
+    {
+        bool interrupted = false;
+        return WaitFor(() =>
+        {
+            try { return read(); }
+            catch (Exception ex)
+            {
+                // A transient read can coincide with a successful write.
+                // Only observe again within the existing verification window.
+                if (!interrupted) Degrade.Note($"instruction readback interrupted ({ex.GetType().Name})");
+                interrupted = true;
+                return false;
+            }
+        }, VerifyBudgetMs);
+    }
+
     // Opens the editor card for the handle's instruction, runs the body, and ALWAYS closes the
     // card and releases the mute/suppression flags, whatever the body returns or throws.
-    private static string WithPairEditor(TeamInstructionHandle handle, Func<string> body)
+    private static string WithPairEditor(TeamInstructionHandle handle, Func<Func<VisualElement>, string> body)
     {
         ContextMenuSurface.SuppressCompanionView = true;
         ContextMenuGuard.OpenInFlight = true;
@@ -842,21 +876,32 @@ internal static class TeamInstructions
             });
             if (!navigated) return "Could not open the instruction editor. Refresh the screen.";
 
-            if (!WaitFor(() => FindEditorCard() != null, CardWaitBudgetMs))
+            if (!WaitFor(() =>
+                {
+                    var card = FindEditorCard();
+                    if (card == null || (ownedEditor != null && ownedEditor.Pointer != card.Pointer)) return false;
+                    ownedEditor = card;
+                    editorIdentity = EditorIdentity(card);
+                    return editorIdentity != null;
+                }, CardWaitBudgetMs))
                 return "The instruction editor did not open. Refresh the screen.";
 
-            MainThreadDispatcher.Invoke<object>(() =>
-            { ownedEditor = FindEditorCard(); editorIdentity = EditorIdentity(ownedEditor); return null; });
-            if (ownedEditor == null || editorIdentity == null) return "The instruction editor is not ready. Refresh the screen.";
-
-            return body();
+            // Each poll or click runs on the main thread. A replacement card
+            // can have the same option labels, even on a reused panel.
+            VisualElement CurrentEditor()
+            {
+                var current = FindEditorCard();
+                return current?.Pointer == ownedEditor.Pointer && EditorIdentity(current) == editorIdentity
+                    ? current : null;
+            }
+            return body(CurrentEditor);
         }
         finally
         {
             try
             {
                 MainThreadDispatcher.Invoke<object>(() =>
-                { if (ownedEditor != null && EditorIdentity(ownedEditor) == editorIdentity) CloseEditorCard(ownedEditor); return null; });
+                { if (editorIdentity != null && EditorIdentity(ownedEditor) == editorIdentity) CloseEditorCard(ownedEditor); return null; });
                 WaitFor(() => ownedEditor == null || !ElementBridge.IsVisibleInHierarchy(ownedEditor)
                     || EditorIdentity(ownedEditor) != editorIdentity, 1500);
             }
@@ -912,17 +957,25 @@ internal static class TeamInstructions
     // SIText in the card. The option may appear under its short name or its full-context name
     // ("Both Flanks" vs "Overlap Both Flanks"), so both compositions match. -1 when absent -
     // the caller reports, never guesses.
-    private static int ReadEditorIndex(string suffix, List<Option> options)
+    private static int ReadEditorIndex(VisualElement card, string suffix, List<Option> options)
     {
-        var card = FindEditorCard();
         if (card == null || options == null) return -1;
-        for (int i = 0; i < options.Count; i++)
+        int found = -1;
+        bool ambiguous = false;
+        WalkEditor(card, 0, el =>
         {
-            if (FindByText(card, suffix + " - " + options[i].Name, SearchDepthCap) != null) return i;
-            if (!string.IsNullOrEmpty(options[i].Context)
-                && FindByText(card, suffix + " - " + options[i].Context, SearchDepthCap) != null) return i;
-        }
-        return -1;
+            if (ambiguous || el.GetIl2CppType().Name != "SIText") return;
+            string text = ServerText.Clean(el.Cast<TextElement>().text);
+            for (int i = 0; i < options.Count; i++)
+            {
+                if (text != suffix + " - " + options[i].Name
+                    && (string.IsNullOrEmpty(options[i].Context) || text != suffix + " - " + options[i].Context))
+                    continue;
+                if (found >= 0 && found != i) { ambiguous = true; return; }
+                found = i;
+            }
+        });
+        return ambiguous ? -1 : found;
     }
 
     // The clicked half's option button, scoped STRICTLY to its section: buttons between this
@@ -930,9 +983,8 @@ internal static class TeamInstructions
     // between halves ("Left"), so an unscoped match could commit the wrong setting - null means
     // refuse, never guess. A button may carry the option's short name or its full-context name
     // ("Both Flanks" vs "Overlap Both Flanks"), so both label forms match.
-    private static VisualElement FindEditorOptionButton(string suffix, string otherSuffix, Option option)
+    private static VisualElement FindEditorOptionButton(VisualElement card, string suffix, string otherSuffix, Option option)
     {
-        var card = FindEditorCard();
         if (card == null) return null;
         bool inSection = false;
         VisualElement match = null;
@@ -976,20 +1028,6 @@ internal static class TeamInstructions
         for (int i = 0; i < n; i++)
         {
             var found = FindFirstOfType(root.hierarchy[i], typeName, depthCap - 1);
-            if (found != null) return found;
-        }
-        return null;
-    }
-
-    private static VisualElement FindByText(VisualElement root, string text, int depthCap)
-    {
-        if (root.GetIl2CppType().Name == "SIText"
-            && ServerText.Clean(root.Cast<TextElement>().text) == text) return root;
-        if (depthCap <= 0) return null;
-        int n = root.hierarchy.childCount;
-        for (int i = 0; i < n; i++)
-        {
-            var found = FindByText(root.hierarchy[i], text, depthCap - 1);
             if (found != null) return found;
         }
         return null;

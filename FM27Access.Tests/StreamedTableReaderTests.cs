@@ -7,6 +7,27 @@ namespace FM27Access.Tests;
 
 public class StreamedTableReaderTests
 {
+    [Theory]
+    [InlineData(true, 50, false)]
+    [InlineData(false, 50, false)]
+    [InlineData(true, 3, true)]
+    public void ARecycledRowIsAnOmissionAndDoesNotHideLaterRows(bool recycledDuringPoll, int limit, bool moreRows)
+    {
+        var reader = new StreamedTableReader<string?>(limit, 300, 8000);
+        var result = reader.Read(new StreamedTableReader<string?>.Ops
+        {
+            ScrollAndCheckReady = index => index >= (moreRows ? 4 : 3) ? -1 : index == 1 && recycledDuringPoll ? 1 : 0,
+            PollAndRead = index => (0, null),
+            ReadRow = index => index == 1 ? null : $"Player {index}",
+            Sleep = () => { },
+            NowMs = () => 0,
+        });
+
+        Assert.True(result.Incomplete);
+        Assert.Equal(moreRows, result.MoreRows);
+        Assert.Equal(new[] { "Player 0", null, "Player 2" }, result.Rows);
+    }
+
     // A scripted harness: a virtual clock that Sleep advances, ScrollAndCheckReady gated by a row
     // count, and per-row "not-ready cell" sequences. Each row's sequence is consumed first by
     // ScrollAndCheckReady (the initial pending count) then by PollAndRead (subsequent polls), repeating
@@ -247,6 +268,41 @@ public class StreamedTableReaderTests
         Assert.Equal(50, result.Rows.Count);
         Assert.False(result.MoreRows);
         Assert.False(result.Incomplete);
+    }
+
+    [Theory]
+    [InlineData(200, 200, false)]
+    [InlineData(200, 250, true)]
+    [InlineData(217, 250, true)]
+    [InlineData(250, 250, false)]
+    [InlineData(217, -1, false)]
+    public void ShortPageUsesKnownTotalToDistinguishAnOmissionFromTheEnd(
+        int available, int expectedTotal, bool incomplete)
+    {
+        var h = new Harness { AvailableRows = available };
+        var ops = h.Ops();
+        ops.ExpectedTotal = expectedTotal;
+        var reader = new StreamedTableReader<int>(100, 300, 8000);
+        var result = reader.Read(ops, startIndex: 200);
+        Assert.Equal(available - 200, result.Rows.Count);
+        Assert.Equal(incomplete, result.Incomplete);
+        Assert.False(result.MoreRows);
+        Assert.Equal(available, h.Scrolled.Last());
+    }
+
+    [Fact]
+    public void LastPageNearTheIntegerLimitKeepsEveryRepresentableRow()
+    {
+        var h = new Harness();
+        var ops = h.Ops();
+        ops.ExpectedTotal = int.MaxValue;
+        var reader = new StreamedTableReader<int>(50, 300, 8000);
+        var result = reader.Read(ops, startIndex: 2147483600);
+
+        Assert.Equal(47, result.Rows.Count);
+        Assert.Equal(int.MaxValue - 1, result.Rows.Last());
+        Assert.Equal(result.Rows, h.Scrolled);
+        Assert.False(result.Truncated);
     }
 
     [Fact]

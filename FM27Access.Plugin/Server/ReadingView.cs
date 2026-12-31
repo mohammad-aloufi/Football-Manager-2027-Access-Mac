@@ -33,7 +33,7 @@ internal static class ReadingView
             // This diagnostic observes the existing page. BeginBody would close
             // its native dropdown, clear its command/value registrations and
             // reset editable-pitch state without replacing the companion DOM.
-            var active = NavigationManager.GetActivePanel();
+            using var restore = new AccessibilityServer.RestoreSpeechProfile();
 
             var built = new List<(object Panel, string Title, List<ScreenWalker.RenderItem> Items)>();
             foreach (var pv in panels)
@@ -43,7 +43,6 @@ internal static class ReadingView
                 AccessibilityServer.ActivateProfileFor(pv.Panel);
                 built.Add((pv.Panel, pv.Title, HtmlRenderer.WalkPanel(pv.Panel)));
             }
-            AccessibilityServer.ActivateProfileFor(active);
             return built;
         }, 10000);
 
@@ -52,28 +51,22 @@ internal static class ReadingView
         // resolve renames/hides against the speech panel's profile.
         foreach (var (panel, _, items) in sections)
         {
-            bool activated = false;
             foreach (var item in items)
             {
                 bool streamed = item is ScreenWalker.TableItem { Context: not null }
                     or ScreenWalker.FixtureScheduleItem or ScreenWalker.ConditionTableItem
                     or ScreenWalker.ResponsibilitiesTableItem or ScreenWalker.StaffDutiesTableItem;
                 if (!streamed) continue;
-                if (!activated)
-                {
-                    MainThreadDispatcher.Invoke(() => { AccessibilityServer.ActivateProfileFor(panel); return true; }, 10000);
-                    activated = true;
-                }
                 if (item is ScreenWalker.TableItem t && t.Context != null)
-                    StreamedTableLoader.Load(t);
+                    StreamedTableLoader.Load(t, panel);
                 else if (item is ScreenWalker.FixtureScheduleItem fs)
-                    FixtureScheduleLoader.Load(fs);
+                    FixtureScheduleLoader.Load(fs, panel);
                 else if (item is ScreenWalker.ConditionTableItem ct)
-                    ConditionTableLoader.Load(ct);
+                    ConditionTableLoader.Load(ct, panel);
                 else if (item is ScreenWalker.ResponsibilitiesTableItem rt)
-                    ResponsibilitiesLoader.Load(rt);
+                    ResponsibilitiesLoader.Load(rt, panel);
                 else if (item is ScreenWalker.StaffDutiesTableItem sd)
-                    ResponsibilitiesLoader.LoadStaffDuties(sd);
+                    ResponsibilitiesLoader.LoadStaffDuties(sd, panel);
             }
         }
 
@@ -94,7 +87,7 @@ internal static class ReadingView
     // restore the speech panel's profile.
     private static string RenderSections(List<(object Panel, string Title, List<ScreenWalker.RenderItem> Items)> sections)
     {
-        var active = NavigationManager.GetActivePanel();
+        using var restore = new AccessibilityServer.RestoreSpeechProfile();
         var sb = new StringBuilder();
         if (sections.Count == 0)
         {
@@ -111,7 +104,6 @@ internal static class ReadingView
             else
                 RenderItems(sb, items);
         }
-        AccessibilityServer.ActivateProfileFor(active);
         return sb.ToString();
     }
 

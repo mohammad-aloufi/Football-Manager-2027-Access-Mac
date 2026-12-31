@@ -24,7 +24,8 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
                     if (asset.ValueKind == JsonValueKind.Undefined) continue;
                     var manifest = await download.JsonAsync<InstallerUpdate>(new(asset.GetProperty("browser_download_url").GetString()!), temp, ct);
                     var executable = assets.SingleOrDefault(a => a.GetProperty("name").GetString() == "FM27Access-Installer.exe");
-                    if (manifest.Schema != 1 || !Distribution.IsHash(manifest.Sha256) || manifest.Size <= 0 || manifest.Size > 256 * 1024 * 1024
+                    if (manifest.Schema != 1 || manifest.Url is null || !manifest.Url.IsAbsoluteUri
+                        || !Distribution.IsHash(manifest.Sha256) || manifest.Size <= 0 || manifest.Size > 256 * 1024 * 1024
                         || executable.ValueKind == JsonValueKind.Undefined || executable.GetProperty("size").GetInt64() != manifest.Size
                         || executable.GetProperty("browser_download_url").GetString() != manifest.Url.AbsoluteUri)
                         throw new InvalidDataException("Invalid installer update metadata.");
@@ -36,6 +37,8 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
             }
             throw new InvalidDataException("Installer catalog pagination limit reached.");
         }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+        { throw new InvalidDataException("Malformed installer update metadata.", ex); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
     public async Task StageAsync(InstallerUpdate update, IProgress<OperationProgress>? progress, CancellationToken ct)
@@ -53,7 +56,7 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
             var start = new ProcessStartInfo(staged) { UseShellExecute = false, WorkingDirectory = directory };
             foreach (string arg in new[] { "--apply-update", target, update.Sha256, parent.Id.ToString(), parent.StartTime.ToUniversalTime().Ticks.ToString(), Distribution.Hash(target) })
                 start.ArgumentList.Add(arg);
-            Process.Start(start)?.Dispose();
+            using var helper = Process.Start(start) ?? throw new IOException("The installer update helper did not start.");
         }
         catch { if (File.Exists(staged)) File.Delete(staged); throw; }
     }
@@ -76,7 +79,8 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
         string backup = target + ".previous";
         string replacement = target + ".replacement";
         string receiptPath = target + ".update.json";
-        if (File.Exists(backup))
+        bool hadBackup = File.Exists(backup);
+        if (hadBackup)
         {
             var previous = Distribution.Read<InstallerUpdateReceipt>(receiptPath);
             if (!Distribution.Hash(backup).Equals(previous.PreviousHash, StringComparison.OrdinalIgnoreCase)
@@ -84,27 +88,43 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
                 throw new IOException("Previous installer backup changed; preserved for inspection.");
         }
         if (File.Exists(replacement)) throw new IOException("Pending installer replacement preserved.");
-        File.Copy(self, replacement, false);
         byte[]? oldReceipt = File.Exists(receiptPath) ? File.ReadAllBytes(receiptPath) : null;
+        string previousBackup = backup + ".rollback-" + Guid.NewGuid().ToString("N");
         bool replaced = false;
+        bool completed = false;
         try
         {
+            // File.Replace overwrites its backup. Keep the earlier version
+            // until the new installer has started and the receipt is durable.
+            if (hadBackup) File.Copy(backup, previousBackup, false);
+            File.Copy(self, replacement, false);
             File.Replace(replacement, target, backup);
             replaced = true;
             Distribution.Save(receiptPath, new InstallerUpdateReceipt(args[5], args[2], Path.GetFileName(self), args[2]));
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
+            using var launched = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })
+                ?? throw new IOException("The replacement installer did not start.");
+            completed = true;
         }
         catch
         {
-            if (replaced && Distribution.Hash(target).Equals(args[2], StringComparison.OrdinalIgnoreCase))
+            if (!completed && replaced && Distribution.Hash(target).Equals(args[2], StringComparison.OrdinalIgnoreCase))
             {
                 File.Copy(backup, target, true);
-                if (oldReceipt is null) { if (File.Exists(receiptPath)) File.Delete(receiptPath); }
-                else File.WriteAllBytes(receiptPath, oldReceipt);
+                if (hadBackup) File.Move(previousBackup, backup, true);
+                else File.Delete(backup);
+                Distribution.RestoreState(receiptPath, oldReceipt);
             }
             throw;
         }
-        finally { if (File.Exists(replacement)) File.Delete(replacement); }
+        finally
+        {
+            if (File.Exists(replacement)) File.Delete(replacement);
+            // A locked target can refuse the replacement before the backup
+            // changes. Only discard the extra copy when its bytes are safe.
+            if (hadBackup && File.Exists(previousBackup) && (completed || !replaced && File.Exists(backup)
+                && Distribution.Hash(backup) == Distribution.Hash(previousBackup)))
+                File.Delete(previousBackup);
+        }
         // Keep the previous binary for recovery. A running helper cannot delete its own executable.
     }
     public static void CleanupCompletedHelper()
@@ -114,11 +134,13 @@ public sealed class InstallerUpdateService(DownloadService download, string cach
         try
         {
             var receipt = Distribution.Read<InstallerUpdateReceipt>(self + ".update.json");
-            if (!System.Text.RegularExpressions.Regex.IsMatch(receipt.HelperName, @"^FM27Access-Installer\.update-[a-f0-9]{32}\.exe$")
+            if (string.IsNullOrEmpty(receipt.HelperName)
+                || !System.Text.RegularExpressions.Regex.IsMatch(receipt.HelperName, @"^FM27Access-Installer\.update-[a-f0-9]{32}\.exe$")
                 || !Distribution.Hash(self).Equals(receipt.CurrentHash, StringComparison.OrdinalIgnoreCase)) return;
             string helper = Distribution.Target(Path.GetDirectoryName(self)!, receipt.HelperName);
             if (File.Exists(helper) && Distribution.Hash(helper).Equals(receipt.HelperHash, StringComparison.OrdinalIgnoreCase)) File.Delete(helper);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { /* A still-running helper can be cleaned on the next launch. */ }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        { /* Leave an invalid receipt or a still-running helper in place. */ }
     }
 }

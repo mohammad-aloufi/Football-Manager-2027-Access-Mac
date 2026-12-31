@@ -31,12 +31,14 @@ internal static class SearchDropdownSession
     private const int FilterSettleMs = 120;    // text set -> binding re-filters -> rows rebind
     private const int FilterRetries = 4;       // an empty read may be "not rendered yet"
     private const int FilterRetryMs = 50;
+    private const string ClosedMessage = "No search is open. Refresh the screen.";
 
     // Main-thread-owned, like DropdownSessionManager._levels;
     // request-thread null checks are serialized by DropdownSessionManager.SessionGate, which
     // every entry point here holds too (the two session types close each other on open, so
     // their orchestrations must not interleave).
     private static SearchableDropdownAdapter _adapter;
+    internal static bool HasOpenSession => _adapter != null;
     private static List<string> _choices = new();
     private static SearchFilterProgress _lastFilter;
     private static IntPtr _filterOwner;
@@ -45,11 +47,12 @@ internal static class SearchDropdownSession
     // by a different control is refused (acting by index would hit the wrong dropdown); id-less
     // dev-driver calls act on whatever is open.
     private static string _ownerId;
+    private static string _screen;
 
     private static string ValidateOwner(string owner)
     {
         if (string.IsNullOrEmpty(owner)) return null;
-        if (_adapter == null) return "No search is open. Refresh the screen.";
+        if (_adapter == null) return ClosedMessage;
         return owner == _ownerId ? null : "Stale search state. Close and reopen the search.";
     }
 
@@ -61,12 +64,8 @@ internal static class SearchDropdownSession
             bool nativeFilter = false;
             string err = MainThreadDispatcher.Invoke<string>(() =>
             {
-                var stale = ServerHandles.ValidateScreen(expectedScreen);
+                var stale = DropdownSessionManager.CloseForOpenOnMainThread(expectedScreen);
                 if (stale != null) return stale;
-                // Closes any open dropdown AND any prior search session (cross-wired into
-                // DropdownSessionManager.CloseCurrentOnMainThread), so the game is never left
-                // with two popups.
-                DropdownSessionManager.CloseCurrentOnMainThread();
                 var adapter = ServerHandles.ResolveSearchDropdownHandle(id, out var e);
                 if (adapter == null) return e;
                 adapter.ShowPopup();
@@ -75,6 +74,7 @@ internal static class SearchDropdownSession
                 if (_filterOwner != adapter.BackingElement.Pointer) _lastFilter = null;
                 _choices = new List<string>();
                 _ownerId = id;
+                _screen = expectedScreen;
                 return null;
             });
             if (err != null) return err;
@@ -97,24 +97,25 @@ internal static class SearchDropdownSession
         {
             string stale = ValidateOwner(owner);
             if (stale != null) return stale;
-            if (_adapter == null) return "No search is open. Refresh the screen.";
-
-            var progress = MainThreadDispatcher.Invoke<SearchFilterProgress>(() =>
+            var (active, progress) = MainThreadDispatcher.Invoke(() =>
             {
+                // A render can close the session between the request thread's
+                // ownership check and any later main-thread slice.
+                if (_adapter == null) return (false, (SearchFilterProgress)null);
                 _choices.Clear();
                 var last = _lastFilter;
                 _lastFilter = null;
                 if (!string.IsNullOrEmpty(query) && _adapter.HasNativeFilter)
-                    return _adapter.BeginFilter(query, last);
+                    return (true, _adapter.BeginFilter(query, last));
                 _adapter.SetSearchText(query);
-                return null;
+                return (true, (SearchFilterProgress)null);
             });
+            if (!active) return ClosedMessage;
             List<string> choices = null;
             if (progress != null)
             {
                 if (!WaitFor(() =>
                 {
-                    if (_adapter == null) return true;
                     choices = _adapter.ReadNativeFilter(progress);
                     if (choices == null) return false;
                     _choices = choices;
@@ -129,7 +130,8 @@ internal static class SearchDropdownSession
                 Thread.Sleep(FilterSettleMs);
                 for (int attempt = 0; attempt < FilterRetries; attempt++)
                 {
-                    choices = MainThreadDispatcher.Invoke(() => _adapter.ReadFilteredChoices());
+                    choices = MainThreadDispatcher.Invoke(() => _adapter?.ReadFilteredChoices());
+                    if (choices == null) return ClosedMessage;
                     if (choices.Count > 0) break;
                     Thread.Sleep(FilterRetryMs);
                 }
@@ -137,8 +139,12 @@ internal static class SearchDropdownSession
 
             // The native snapshot is complete. Formatting its managed strings
             // needs no additional Unity frame.
-            if (progress == null)
-                MainThreadDispatcher.Invoke(() => _choices = choices);
+            if (progress == null && !MainThreadDispatcher.Invoke(() =>
+            {
+                if (_adapter == null) return false;
+                _choices = choices;
+                return true;
+            })) return ClosedMessage;
             if (choices.Count == 0)
             {
                 return string.IsNullOrEmpty(query)
@@ -158,10 +164,18 @@ internal static class SearchDropdownSession
             string stale = ValidateOwner(owner);
             if (stale != null) return stale;
             SearchableDropdownAdapter selected = null;
+            string screen = null, before = null;
+            bool interrupted = false;
             string label = MainThreadDispatcher.Invoke(() =>
             {
                 if (_adapter == null) return (string)null;
                 if (index < 0 || index >= _choices.Count) return (string)null;
+                screen = _screen;
+                if (ServerHandles.ValidateScreen(screen) != null)
+                {
+                    CloseOnMainThread();
+                    return null;
+                }
                 string l = _choices[index];
                 if (_lastFilter != null && !_adapter.MatchesFilterChoice(_lastFilter, index, l))
                 {
@@ -170,19 +184,31 @@ internal static class SearchDropdownSession
                     return null;
                 }
                 _lastFilter = null;
-                _adapter.ConfirmSelection(index);
                 selected = _adapter;
+                before = selected.ReadSelectionText();
+                try { selected.ConfirmSelection(index); }
+                catch (Exception ex)
+                {
+                    // The selection can land before a callback or popup close throws.
+                    interrupted = true;
+                    Log("selection interrupted: " + ex.GetType().Name);
+                    CloseOnMainThread();
+                    return l;
+                }
                 _adapter = null;
                 _choices = new List<string>();
                 _ownerId = null;
+                _screen = null;
                 return l;
             });
             if (label == null) return "That option is no longer available. Refresh the screen.";
 
             // Editable comboboxes expose the chosen text with SelectedIndex -1.
             string caption = DropdownHtml.StripRichText(label);
-            if (!DropdownReadback.Confirm(
-                () => MainThreadDispatcher.Invoke(() => (-1, selected.ReadSelectionText())),
+            // Typed text that already matched the label cannot prove a failed callback committed.
+            if ((interrupted && (before == null || before == caption)) || !DropdownReadback.Confirm(
+                () => MainThreadDispatcher.Invoke(() => (-1, ServerHandles.ValidateScreen(screen) == null
+                    ? selected.ReadSelectionText() : null)),
                 -1, caption, out _))
                 return "The dropdown selection could not be confirmed.";
             Log("select: " + label);
@@ -222,6 +248,7 @@ internal static class SearchDropdownSession
         _adapter = null;
         _choices = new List<string>();
         _ownerId = null;
+        _screen = null;
     }
 
     private static bool WaitFor(Func<bool> conditionOnMainThread, int timeoutMs)
@@ -231,7 +258,11 @@ internal static class SearchDropdownSession
         long start = Environment.TickCount64;
         while (true)
         {
-            if (MainThreadDispatcher.Invoke(conditionOnMainThread)) return true;
+            // Closing during a wait is terminal, even when the original
+            // visibility or filter deadline still has time left.
+            var ready = MainThreadDispatcher.Invoke(() => _adapter == null ? (bool?)null : conditionOnMainThread());
+            if (!ready.HasValue) return false;
+            if (ready.Value) return true;
             if (Environment.TickCount64 - start >= timeoutMs) return false;
             Thread.Sleep(FrameMs);
         }

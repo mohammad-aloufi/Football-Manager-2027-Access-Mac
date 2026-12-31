@@ -22,10 +22,15 @@ internal static class FM27FormTable
         if(element.name=="Frame"&&CareerOwner(element)!=null)return TryCareerSummary(element,walk);
         if(element.name=="LiveTable")return TryLiveTable(element,walk);
         if(element.name=="LineupList")return TryLineup(element,walk);
+        if (element.name is "HomeStarters" or "AwayStarters" or "HomeSubs" or "AwaySubs"
+            && ElementBridge.IsInPanel(element, "TeamNewsPanel"))
+            return TryTeamNews(element, walk);
         if(element.name=="KeyEvents")return TryFixtureEvents(element,walk);
         if(element.name=="PlayerRatings")return TryFixtureRatings(element,walk);
         if(element.name=="StreamedObjectList_Fixtures")return TryFixtures(element,walk);
-        if(element.name==CompetitionFixtureTable.ListName)return CompetitionFixtureTable.TryBuild(element,walk);
+        if(CompetitionFixtureTable.IsFixtureList(element))return CompetitionFixtureTable.TryBuild(element,walk);
+        if (element.GetIl2CppType().Name == "StreamedObjectList" && SiteFixtureOwner(element) != null)
+            return TrySiteFixtures(element, walk);
         if(element.GetIl2CppType().Name=="StreamedObjectList")return TryCareerSeasons(element,walk)??TryFacts(element,walk);
         if(element.name is not("Attributes" or "Positions" or "Other"))return null;
         var header=Named(element,"Header");if(header==null)return null;
@@ -210,6 +215,47 @@ internal static class FM27FormTable
         }
         return new(){Headers=headers,Rows=plan.Select(row=>row.Select(walk).ToList()).ToList(),RowHeader=1};
     }
+    // Team News mirrors the away layout. Pair the two fields by native
+    // row, including the captain indicator on the starting lists.
+    private static ScreenWalker.NativeFormTableItem TryTeamNews(VisualElement list,
+        Func<VisualElement, List<ScreenWalker.RenderItem>> walk)
+    {
+        var roots = ListWindowSurface.ReadBindingWindow(list, requireComplete: true);
+        if (roots == null || roots.Count == 0) return null;
+        bool starters = list.name is "HomeStarters" or "AwayStarters";
+        bool portuguese = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage)
+            .StartsWith("pt", StringComparison.Ordinal);
+        var rows = new List<List<List<ScreenWalker.RenderItem>>>();
+        foreach (var root in roots)
+        {
+            var texts = NativeTreeQuery.All<SI.Bindable.SIText>(root)
+                .Where(ElementBridge.IsVisibleInHierarchy).ToList();
+            if (texts.Count != 2) return null;
+            var name = texts.FirstOrDefault(t => t.name == "person_name");
+            var number = texts.FirstOrDefault(t => t.name == "person_number");
+            if (string.IsNullOrWhiteSpace(name?.text) || string.IsNullOrWhiteSpace(number?.text))
+                return null;
+            var player = walk(name);
+            var shirt = walk(number);
+            if (player.Count != 1 || shirt.Count != 1) return null;
+            if (starters)
+            {
+                var flags = NativeTreeQuery.All<SI.Bindable.SIVisible>(root);
+                if (flags.Count != 1 || flags[0].m_binding?.m_kind != SI.Bindable.BindingMethodKind.Direct
+                    || flags[0].m_binding.m_direct?.Path?.m_path != "Player.IsCaptain") return null;
+                if (ElementBridge.IsVisibleInHierarchy(flags[0]))
+                    player.Add(new ScreenWalker.NoteItem { Text = portuguese ? "Capitão" : "Captain" });
+            }
+            rows.Add(new() { player, shirt });
+        }
+        return new()
+        {
+            Source = list,
+            Headers = portuguese ? new[] { "Jogador", "Número" } : new[] { "Player", "Number" },
+            Rows = rows
+        };
+    }
+
     // The shared suggested-lineup component draws position, player links (including
     // the replaced player) and a reason as aligned rows. Reuse the existing native
     // form table so all links/optional selection controls retain their real handles.
@@ -229,6 +275,8 @@ internal static class FM27FormTable
             if(position.Count!=1||players.Count!=1||reason.Count!=1)return null;
             plan.Add((position[0],players[0],reason[0],Named(anchor,"SelectionVisible")));
         }
+        if (ElementBridge.IsInPanel(element, "SuggestedLineupCardList")
+            && TrySplitLineup(plan, walk) is { } lineup) return lineup;
         var rendered=new List<List<List<ScreenWalker.RenderItem>>>();
         foreach(var row in plan)
         {
@@ -239,9 +287,132 @@ internal static class FM27FormTable
         }
         return new(){Headers=new[]{"Position","Players","Reason"},Rows=rendered};
     }
+
+    // The substitution arrow distinguishes the suggested player from the
+    // current one. Keep the two native links in separate columns. Unchanged
+    // positions have only their current player and no suggested replacement.
+    private static ScreenWalker.NativeFormTableItem TrySplitLineup(
+        List<(VisualElement Position, VisualElement Players, VisualElement Reason, VisualElement Selection)> plan,
+        Func<VisualElement, List<ScreenWalker.RenderItem>> walk)
+    {
+        var rendered = new List<List<List<ScreenWalker.RenderItem>>>();
+        foreach (var row in plan)
+        {
+            var players = row.Players;
+            if (players.hierarchy.childCount != 2) return null;
+            var suggestion = players.hierarchy[0];
+            var current = players.hierarchy[1];
+            if (suggestion.name != "SuggestedSubVisible" || current.name != "CurrentPlayerRemapper"
+                || !ElementBridge.IsVisible(current)) return null;
+            bool replacement = ElementBridge.IsVisible(suggestion);
+            if (replacement && (suggestion.hierarchy.childCount != 2
+                || suggestion.hierarchy[0].name != "SuggestedPlayerRemapper"
+                || suggestion.hierarchy[1].name != "SubOnAndOff")) return null;
+            var position = new List<ScreenWalker.RenderItem>();
+            if (row.Selection != null) position.AddRange(walk(row.Selection));
+            position.AddRange(walk(row.Position));
+            var suggested = replacement ? walk(suggestion) : new List<ScreenWalker.RenderItem>();
+            var existing = walk(current);
+            if (existing.Count == 0 || replacement && suggested.Count == 0) return null;
+            rendered.Add(new() { position, suggested, existing, walk(row.Reason) });
+        }
+        bool portuguese = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage)
+            .StartsWith("pt", StringComparison.Ordinal);
+        return new()
+        {
+            Headers = portuguese
+                ? new[] { "Posição", "Substituto sugerido", "Jogador actual", "Motivo" }
+                : new[] { "Position", "Suggested replacement", "Current player", "Reason" },
+            Rows = rendered
+        };
+    }
     // The compact competition-fixture row draws four aligned cells but keeps
     // club/nation navigation inside them. Reuse live form cells rather than
     // flattening links into the report tile's read-only string grid.
+    private static VisualElement SiteFixtureOwner(VisualElement list)
+    {
+        var parent = list.parent;
+        if (list.name == "TodaysFixturesList" && parent?.name == "HasFixtures"
+            && parent.parent?.name == "ShowFixturesList" && ElementBridge.IsInPanel(list, "NationalTeamSite"))
+            return parent;
+        if (parent?.name == "HasFixturesOrResults" && parent.parent?.name == "LatestFixtureCount"
+            && parent.parent.parent?.name == "BottomContent" && ElementBridge.IsInPanel(list, "CompetitionSite"))
+            return parent.parent.parent;
+        return null;
+    }
+
+    internal static string FixtureScrollLabel(VisualElement button)
+    {
+        if (button.name is not ("ScrollLeftButton" or "ScrollRightButton")
+            || button.parent is not { } owner || owner.name is not ("HasFixtures" or "BottomContent"))
+            return null;
+        var events = button.TryCast<SI.Bindable.SIButton>()?.Events;
+        if (events?.Count != 1 || events[0]?.GetIl2CppType().Name != "ScrollStreamedListOnHoldEventContext")
+            return null;
+        var lists = Find(owner, child => child.GetIl2CppType().Name == "StreamedObjectList", maxDepth: 3);
+        if (lists.Count != 1 || SiteFixtureOwner(lists[0])?.Pointer != owner.Pointer) return null;
+        bool pt = DocumentLanguage.FromNative(SI.Translation.TranslationManager.CurrentLanguage)
+            .StartsWith("pt", StringComparison.Ordinal);
+        return button.name == "ScrollLeftButton" ? (pt ? "Jogos anteriores" : "Previous fixtures")
+            : (pt ? "Jogos seguintes" : "Next fixtures");
+    }
+
+    private static ScreenWalker.NativeFormTableItem TrySiteFixtures(VisualElement list,
+        Func<VisualElement, List<ScreenWalker.RenderItem>> walk)
+    {
+        // The two headers share scroll commands but have different records.
+        // Preserve each live link, including the competition's whole-match
+        // button. An incomplete window keeps the original list and paging.
+        var roots = ListWindowSurface.ReadBindingWindow(list, requireComplete: true);
+        if (roots == null || roots.Count == 0) return null;
+        bool national = list.name == "TodaysFixturesList";
+        var rows = new List<List<List<ScreenWalker.RenderItem>>>();
+        foreach (var root in roots)
+        {
+            var cells = national ? NationalFixtureCells(root) : CompetitionFixtureCells(root);
+            if (cells == null) return null;
+            var row = cells.Select(walk).ToList();
+            if (row.Any(cell => cell.Count == 0)) return null;
+            rows.Add(row);
+        }
+        return new()
+        {
+            Source = list, Rows = rows, RowHeader = 0,
+            Headers = national ? new[] { "Date", "Competition", "Home", "Away" }
+                : new[] { "Match", "Date", "Time or status", "Home", "Away" }
+        };
+    }
+
+    private static VisualElement[] NationalFixtureCells(VisualElement root)
+    {
+        var frames = Find(root, e => e.name == "Competition");
+        if (frames.Count != 1 || frames[0].parent is not { } content) return null;
+        var columns = Children(content).ToArray();
+        if (columns.Length != 2 || columns[0].Pointer != frames[0].Pointer) return null;
+        var sides = Children(columns[1]).ToArray();
+        var details = Children(columns[0]).ToArray();
+        if (sides.Length != 2 || sides[0].name != "Home" || sides[1].name != "Away"
+            || details.Length != 2 || details[1].TryCast<SI.Bindable.SIText>() == null) return null;
+        return new[] { details[1], details[0], sides[0], sides[1] };
+    }
+
+    private static VisualElement[] CompetitionFixtureCells(VisualElement root)
+    {
+        var links = Find(root, e => e.name == "MatchLink" && e.GetIl2CppType().Name == "ComponentElement");
+        if (links.Count != 1) return null;
+        var parts = Children(links[0]).ToArray();
+        if (parts.Length != 2 || parts[0].name != "MatchLinkButton" || parts[1].name != "BindingRemapper")
+            return null;
+        var frames = Find(parts[1], e => e.name == "Header" || e.name == "FixtureInfo");
+        if (frames.Count != 2 || frames[0].name != "Header" || frames[1].name != "FixtureInfo") return null;
+        var header = Children(frames[0]).ToArray();
+        var sides = Children(frames[1]).ToArray();
+        if (header.Length != 2 || header[0].name != "ShowCompSwitch" || header[1].name != "MatchTimeSwitch"
+            || sides.Length != 2 || sides[0].name != "HomeTeamRemapper" || sides[1].name != "AwayTeamRemapper")
+            return null;
+        return new[] { parts[0], header[0], header[1], sides[0], sides[1] };
+    }
+
     private static ScreenWalker.NativeFormTableItem TryFixtures(VisualElement element,
         Func<VisualElement,List<ScreenWalker.RenderItem>> walk)
     {

@@ -65,6 +65,7 @@ internal static class AccessibilityServer
     {
         "/activate", "/contextmenu", "/settext", "/setvalue", "/step",
         "/dropdown/select", "/searchdropdown/select", "/date/set", "/continue/press",
+        "/segment/set", "/teaminstructions/set", "/teaminstructions/remoteset",
         "/tactics/move", "/save",
     };
 
@@ -78,6 +79,14 @@ internal static class AccessibilityServer
     {
         string name = panel != null ? NavigationManager.GetPanelName(panel) : null;
         NavigationManager.RaiseActivePanelChanged(name ?? "");
+    }
+
+    // A partial walk or render can leave a foreign profile active when its
+    // caller times out or a native adapter throws. Restore the speech owner
+    // on the same dispatch, including when the active panel changed.
+    internal readonly struct RestoreSpeechProfile : IDisposable
+    {
+        public void Dispose() => ActivateProfileFor(NavigationManager.GetActivePanel());
     }
 
     public static void Start()
@@ -98,7 +107,8 @@ internal static class AccessibilityServer
         }
 
         _running = true;
-        _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "FM27AccessServer" };
+        var listener = _listener;
+        _thread = new Thread(() => AcceptLoop(listener)) { IsBackground = true, Name = "FM27AccessServer" };
         _thread.Start();
         Log.Info($"[AccessibilityServer] Listening on http://127.0.0.1:{Port}/");
     }
@@ -121,16 +131,16 @@ internal static class AccessibilityServer
         Log.Info("[AccessibilityServer] Stopped.");
     }
 
-    private static void AcceptLoop()
+    private static void AcceptLoop(TcpListener listener)
     {
         long lastAcceptFailLogMs = 0;
-        while (_running)
+        while (_running && _listener == listener)
         {
             TcpClient client;
-            try { client = _listener.AcceptTcpClient(); }
+            try { client = listener.AcceptTcpClient(); }
             catch (Exception ex)
             {
-                if (!_running) break;
+                if (!_running || _listener != listener) break;
                 // A persistent accept failure would otherwise spin this loop silently at full
                 // speed: name it (rate-limited — the same fault repeats fast) and back off a beat.
                 long now = Environment.TickCount64;
@@ -157,7 +167,17 @@ internal static class AccessibilityServer
             catch (ObjectDisposedException) { }
             var trace = BeginRequestTrace(peerPort);
             TraceRequest(trace, "accepted");
-            lock (ClientsGate) Clients.Add(client);
+            lock (ClientsGate)
+            {
+                // Stop can finish while this connection is between accept
+                // and registration. Never adopt it into a replacement server.
+                if (!_running || _listener != listener)
+                {
+                    client.Close();
+                    break;
+                }
+                Clients.Add(client);
+            }
             var worker = new Thread(() => ServeClient(client, trace)) { IsBackground = true, Name = "FM27AccessReq" };
             worker.Start();
         }
@@ -167,6 +187,7 @@ internal static class AccessibilityServer
     {
         TraceRequest(trace, "reading");
         bool keepOpen = false;
+        HttpRequestReader.ConnectionReader reader = null;
         string requestLabel = "before headers";
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -174,7 +195,7 @@ internal static class AccessibilityServer
             client.NoDelay = true;
             client.ReceiveTimeout = 2000;
             client.SendTimeout = 10000;
-            var reader = new HttpRequestReader.ConnectionReader(client.GetStream());
+            reader = new HttpRequestReader.ConnectionReader(client.GetStream());
             for (int index = 0; _running && index < 256; index++)
             {
                 if (index != 0)
@@ -217,8 +238,10 @@ internal static class AccessibilityServer
             // A client that opens a socket then sends nothing within ReceiveTimeout (2s) trips
             // the read here. That is a benign idle/aborted keep-alive probe, not a handler
             // failure; label it so it stops masquerading as a real error in the log.
-            bool idle = ex.Message.IndexOf("period of time", StringComparison.OrdinalIgnoreCase) >= 0
-                     || ex.Message.IndexOf("aborted", StringComparison.OrdinalIgnoreCase) >= 0;
+            // Exception text varies with the OS language. A timeout after part
+            // of a request or while writing a response remains a real failure.
+            bool idle = reader != null && !reader.RequestStarted
+                     && ex.InnerException is SocketException { SocketErrorCode: SocketError.TimedOut or SocketError.OperationAborted };
             if (_running) ServerText.LogBackground(idle
                 ? $"Idle connection closed ({requestLabel}, {elapsed.ElapsedMilliseconds}ms): {ex.Message}"
                 : $"Request failed ({requestLabel}, {elapsed.ElapsedMilliseconds}ms): {ex.GetType().Name}: {ex.Message}");
@@ -230,6 +253,11 @@ internal static class AccessibilityServer
     }
 
     private static void ForgetClient(TcpClient client) { lock (ClientsGate) Clients.Remove(client); }
+
+    private static bool IsCurrentClient(TcpClient client)
+    {
+        lock (ClientsGate) return _running && Clients.Contains(client);
+    }
 
     // Returns true if the connection has been handed off to a streaming thread and
     // must NOT be closed by the accept loop.
@@ -251,6 +279,9 @@ internal static class AccessibilityServer
         requestLabel = (method is "GET" or "POST" or "HEAD" ? method : "other method") + " "
             + (path is "/" or "/events" or "/said" or "/sound" || Routes.ContainsKey(path) ? path : "unregistered route");
         TraceRequest(trace,"handling",requestLabel);
+        // A worker may already have a complete request when Stop closes its
+        // connection. A replacement listener can make _running true again.
+        if (!IsCurrentClient(client)) throw new ObjectDisposedException(nameof(TcpClient));
         if(!RuntimeSurface.Authorize(lines,path))
         {
             response.Write("text/plain","Local companion session required",null,403);
@@ -291,7 +322,11 @@ internal static class AccessibilityServer
                 try { stream.Write(notReady, 0, notReady.Length); } catch { /* client already gone */ }
                 return false; // socket closes -> EventSource sees the stream drop -> reconnects in ~1s
             }
-            var t = new Thread(() => { try { SseStreamer.Stream(client, () => _running); } finally { ForgetClient(client); } }) { IsBackground = true, Name = "FM27AccessSSE" };
+            var t = new Thread(() =>
+            {
+                try { SseStreamer.Stream(client, () => IsCurrentClient(client)); }
+                finally { ForgetClient(client); }
+            }) { IsBackground = true, Name = "FM27AccessSSE" };
             t.Start();
             return true;
         }
@@ -359,11 +394,21 @@ internal static class AccessibilityServer
         bool mutating = MutatingPaths.Contains(path);
         string settleBaseline = mutating ? SseStreamer.CaptureShapeBaseline() : null;
 
+        // A baseline read can wait for a Unity frame. Recheck ownership
+        // after that wait, before the action becomes irreversible.
+        if (mutating && !IsCurrentClient(client)) throw new ObjectDisposedException(nameof(TcpClient));
         var (body, header) = route.Handler(query, requestBody);
         if(path=="/")header=(string.IsNullOrEmpty(header)?"":header+"\r\n")+RuntimeSurface.Cookie;
-        response.Write(route.ContentType, body, header);
-        // Arm a settle window after an in-panel mutation so its follow-up is re-read.
-        if (mutating) SseStreamer.ArmSettleAfterAction(settleBaseline);
+        try
+        {
+            response.Write(route.ContentType, body, header);
+        }
+        finally
+        {
+            // A lost reply cannot undo the action. Keep watching for its
+            // follow-up even when the client disconnected during the write.
+            if (mutating && IsCurrentClient(client)) SseStreamer.ArmSettleAfterAction(settleBaseline);
+        }
         return false;
     }
 
@@ -404,9 +449,12 @@ internal static class AccessibilityServer
             ["/contextmenu"] = Action(q => ServerHandles.OpenContextMenu(Query.Str(q, "id"), Query.Str(q, "screen"))),
             ["/describe"] = Action(q => ServerHandles.Describe(Query.Str(q, "id"))),
             ["/settext"] = Action((q, body) => ServerHandles.Run(Query.Str(q, "id"),
-                h => h.SetText(Query.Str(q, "protected") == "1" ? body : Query.Str(q, "value")),
-                Query.Str(q, "screen"), Query.Str(q, "context"))),
-            ["/setvalue"] = Action(q => ServerHandles.Run(Query.Str(q, "id"), h => h.SetValue(Query.Str(q, "value")), Query.Str(q, "screen"), Query.Str(q, "context"))),
+                h => Query.Str(q, "protected") == "1"
+                    ? h.SetProtectedText(body, Query.Str(q, "context"))
+                    : h.SetPublicText(Query.Str(q, "value")),
+                Query.Str(q, "screen"), Query.Str(q, "context"), editing: true)),
+            ["/setvalue"] = Action(q => ServerHandles.Run(Query.Str(q, "id"), h => h.SetValue(Query.Str(q, "value")),
+                Query.Str(q, "screen"), Query.Str(q, "context"), editing: true)),
             ["/step"] = Action(q => ServerHandles.Step(Query.Str(q, "id"), Query.Int(q, "dir"), Query.Str(q, "screen"), Query.Str(q, "context"))),
             // Commit for a two-option segmented cell browsed through the shared data-ti widget
             // (FM.ti, via data-ti-set). Same shape as the team-instruction commit: "ok" or a
@@ -495,7 +543,7 @@ internal static class AccessibilityServer
             ["/body"] = new Route
             {
                 ContentType = "text/html",
-                LoadingBody = LoadingPage,
+                LoadingBody = () => SurfaceStartupHtml.Fragment(),
                 UnavailableBody = UnavailablePage,
                 Handler = BuildBody,
             },
@@ -796,7 +844,10 @@ internal static class AccessibilityServer
                     };
                     return (soundBuilt, soundCues.Title,
                             ServerText.ScreenToken(InteractivePanels.Current()),
-                            RenderSectionsToBody(soundBuilt),
+                            // Keep the preferences card on the overlay stack so
+                            // its own sound settings trigger receives focus on return.
+                            "<div data-fm-overlay-title=\"fmsec0-h\" data-fm-native-overlay=\"soundcues:open\">"
+                                + RenderSectionsToBody(soundBuilt) + "</div>",
                             (string)null);
                 }
             }
@@ -918,7 +969,6 @@ internal static class AccessibilityServer
             var panels = InteractivePanels.Current();
             if (NavigatorIndex.ReportOpening(panels)) throw new ForegroundOpeningException();
             using var nameRead = new PlayerNameRequests.PanelRead(panels);
-            var active = NavigationManager.GetActivePanel();
 
             string tok = ServerText.ScreenToken(panels);
             // Order this observation before the walk, including the streamed
@@ -940,6 +990,7 @@ internal static class AccessibilityServer
                 deferredTitle = panels[0];
                 panels = panels.GetRange(1, 1);
             }
+            using (new RestoreSpeechProfile())
             foreach (var pv in panels)
             {
                 // Nobody is waiting for this compose any more (its caller timed out and already
@@ -959,7 +1010,6 @@ internal static class AccessibilityServer
                     : new List<ScreenWalker.RenderItem> { playerSearch };
                 built.Add((pv.Panel, pv.Title, pv.IsTitleBar, pv.IsOverlay, items));
             }
-            ActivateProfileFor(active);
             MoveMatchControllerToggleToPageEnd(built);
 
             // The browser tab title is the foremost (highest-layer) panel's name; no page <h1>.
@@ -1002,35 +1052,29 @@ internal static class AccessibilityServer
         // re-activates per section and restores the speech panel's profile when it finishes.
         foreach (var (panel, _, _, _, items) in sections)
         {
-            bool activated = false;
             foreach (var item in items)
             {
                 if (!IsStreamedItem(item)) continue;
-                if (!activated)
-                {
-                    MainThreadDispatcher.Invoke(() => { ActivateProfileFor(panel); return true; }, ComposeTimeoutMs);
-                    activated = true;
-                }
                 if (item is ScreenWalker.TableItem t && t.Context != null)
                 {
 #if FM27_DEVELOPER_TOOLS
                     var tableTiming = System.Diagnostics.Stopwatch.StartNew();
 #endif
-                    StreamedTableLoader.Load(t, t == playerSearch ? (VisualElement)panel : null);
+                    StreamedTableLoader.Load(t, panel, t == playerSearch ? (VisualElement)panel : null);
 #if FM27_DEVELOPER_TOOLS
                     Log.Debug($"[ComposeTiming] table={tableTiming.ElapsedMilliseconds}ms rows={t.Rows?.Count} columns={t.Headers.Count}");
 #endif
                 }
                 else if (item is ScreenWalker.FixtureScheduleItem fs)
-                    FixtureScheduleLoader.Load(fs);
+                    FixtureScheduleLoader.Load(fs, panel);
                 else if (item is ScreenWalker.LeagueTableItem lt)
-                    LeagueTableLoader.Load(lt);
+                    LeagueTableLoader.Load(lt, panel);
                 else if (item is ScreenWalker.ConditionTableItem ct)
-                    ConditionTableLoader.Load(ct);
+                    ConditionTableLoader.Load(ct, panel);
                 else if (item is ScreenWalker.ResponsibilitiesTableItem rt)
-                    ResponsibilitiesLoader.Load(rt);
+                    ResponsibilitiesLoader.Load(rt, panel);
                 else if (item is ScreenWalker.StaffDutiesTableItem sd)
-                    ResponsibilitiesLoader.LoadStaffDuties(sd);
+                    ResponsibilitiesLoader.LoadStaffDuties(sd, panel);
             }
         }
 
@@ -1041,14 +1085,15 @@ internal static class AccessibilityServer
         foreach (var (panel, _, _, _, items) in sections)
         {
             if (!Features.SingleAttributeChart.AppliesTo(panel)) continue;
-            if (!Features.SingleAttributeChart.Reduce(items)) continue;
+            if (!Features.SingleAttributeChart.Reduce(items, token)) continue;
 
             // The rows and the chart were read before the unticking, so both are now stale.
             foreach (var item in items)
                 if (item is ScreenWalker.TableItem t && t.Context != null)
-                    StreamedTableLoader.Load(t);
+                    StreamedTableLoader.Load(t, panel);
             MainThreadDispatcher.Invoke(() =>
             {
+                using var restore = new RestoreSpeechProfile();
                 ActivateProfileFor(panel);
                 Features.SingleAttributeChart.RereadCharts(items);
                 return true;
@@ -1092,9 +1137,9 @@ internal static class AccessibilityServer
                         token = currentToken;
                         readAt = NativeValueRevision.Next();
                     }
+                    using var restore = new RestoreSpeechProfile();
                     ActivateProfileFor(foreground[1].Panel);
                     var items = HtmlRenderer.WalkPanel(foreground[1].Panel);
-                    ActivateProfileFor(NavigationManager.GetActivePanel());
                     if (!AttachPlayerSearchRows(items, playerSearch))
                         throw new ForegroundOpeningException();
                     sections[0].Items.Clear();
@@ -1272,9 +1317,9 @@ internal static class AccessibilityServer
         List<(object Panel, string Title, bool IsTitleBar, bool IsOverlay, List<ScreenWalker.RenderItem> Items)> sections,
         InteractivePanels.PanelView title)
     {
+        using var restore = new RestoreSpeechProfile();
         ActivateProfileFor(title.Panel);
         var items = HtmlRenderer.WalkPanel(title.Panel);
-        ActivateProfileFor(NavigationManager.GetActivePanel());
         sections.Insert(0, (title.Panel, title.Title, title.IsTitleBar, title.IsOverlay, items));
     }
 
@@ -1328,7 +1373,7 @@ internal static class AccessibilityServer
                 if (item is ScreenWalker.PitchGridItem pitch && pitch.Editable?.Count > 0)
                     hasEditablePitch = true;
         HtmlRenderer.BeginBody(preservePageHandles, hasEditablePitch);
-        var active = NavigationManager.GetActivePanel();
+        using var restore = new RestoreSpeechProfile();
         var sb = new StringBuilder();
         bool nativeDialogOnly = sections.Count == 1 && sections[0].Panel is SI.Bindable.Panel soleDialog
             && (soleDialog.PanelID?.name == "GenericModalDialog" || ServerText.HasNativeDialogActions(soleDialog));
@@ -1345,10 +1390,12 @@ internal static class AccessibilityServer
         {
             try
             {
+                long scoreReadAt = NativeValueRevision.Next();
                 string line = MatchWatcher.ComposeCurrentScoreLine();
                 if (!string.IsNullOrEmpty(line))
                 {
-                    sb.Append("<h1 id=\"fmscore\">").Append(ServerText.EscapeText(line)).Append("</h1>");
+                    sb.Append("<h1 id=\"fmscore\" data-fm-value-at=\"").Append(scoreReadAt)
+                      .Append("\">").Append(ServerText.EscapeText(line)).Append("</h1>");
                     HtmlRenderer.SuppressWalkedScoreboard();
                     // The persistent play-by-play region precedes this body. Place the
                     // original transport command right below the clock on every match view.
@@ -1402,6 +1449,20 @@ internal static class AccessibilityServer
             // Match synchronization is a native blocking wait without a close command.
             bool showBack = isOverlay && !coRendersWithBase && !requiresDialogAnswer
                 && panelName != "MatchSyncingPanel" && !HasNativeCloseButton(items);
+            // A match-day fixture link opens the competition panel beside
+            // the playback bar. That bar has no history controls of its own.
+            if (panelName == "CompetitionFixturesTool" && sections.Any(s =>
+                NavigationManager.GetPanelName(s.Panel) == "OverviewHeader")
+                && GameHistory.TryRead()?.CanBack == true && !HasNativeCloseButton(items))
+                showBack = true;
+            // The tunnel interview's player link opens a report with the
+            // ordinary navigation tree, but no native Back or Close button.
+            if (panelName == "PlayerReport" && GameHistory.TryRead() is { CanBack: true, Index: > 0 } history
+                && history.Shape.Split(", ")[history.Index - 1] == "PostMatchTunnelInterviewPanel"
+                && !HasNativeCloseButton(items) && !sections.Any(s => s.Items.OfType<ScreenWalker.StopItem>()
+                    .Any(stop => stop.Element is Adapters.ButtonAdapter button && button.BackingElement.name == "BackButton"
+                        && button.BackingElement.panel != null && ElementBridge.IsVisibleInHierarchy(button.BackingElement))))
+                showBack = true;
             // Match chrome renders headerless (level 0). ContinuePanel owns the
             // same untitled command/score ribbon at half/full time; its synthetic
             // "Navigation" title adds nothing above the actual report heading.
@@ -1450,13 +1511,46 @@ internal static class AccessibilityServer
             }
             if(isLoading)sb.Append("<div data-fm-native-loading>");
             HtmlRenderer.RenderSection(sb, secTitle, items, index, level, showBack, isLoading, headerPlayback,
-                dialogDescription);
+                dialogDescription, panelName == "PortalScreen" ? NewsReturn(sections) : null);
             if(isLoading)sb.Append("</div>");
             if (nativeDialogOnly || covering) sb.Append(friendlyForm ? "</main>" : "</div>");
             index++;
         }
-        ActivateProfileFor(active);
         return sb.ToString();
+    }
+
+    // After returning from a match report through a news article, the game
+    // can show Portal at the world-news history position. Offer the original
+    // native destination as an explicit action. Never replay Back or rewrite
+    // the game's history, and never offer it on an ordinary Portal visit.
+    private static NavigatorIndex.Entry NewsReturn(
+        List<(object Panel, string Title, bool IsTitleBar, bool IsOverlay, List<ScreenWalker.RenderItem> Items)> sections)
+    {
+        if (GameHistory.TryRead() is not { CanForward: true } history) return null;
+        var names = history.Shape.Split(", ");
+        if (history.Index + 1 >= names.Length || names[history.Index] != "NewsAroundTheWorldSite"
+            || names[history.Index + 1] != "ExternalNewsDynamicCard") return null;
+        var manager = FM.UI.PanelHistoryManagerModule.Instance?.PanelHistoryManager;
+        if (manager == null || manager.m_ignoreEvents || manager.m_history?.Count != names.Length) return null;
+        uint uid = manager.m_history[history.Index].PanelID;
+        NavigatorIndex.Entry match = null;
+        foreach (var section in sections)
+        {
+            if (!section.IsTitleBar) continue;
+            foreach (var item in section.Items)
+            {
+                if (item is not ScreenWalker.StopItem { Element: NavigatorSurface.MenuTreeAdapter tree }
+                    || tree.Entries == null) continue;
+                foreach (var entry in tree.Entries)
+                {
+                    if (entry.PanelUid != uid || entry.Disabled || !entry.ConditionMet) continue;
+                    if (match != null || entry.ObjectUniqueId != -1 || string.IsNullOrWhiteSpace(entry.Label))
+                        return null;
+                    match = entry;
+                }
+            }
+        }
+        return match;
     }
 
     // FM's card header puts its close affordance in a TemplateContainer named "close-button" (a
@@ -1496,6 +1590,8 @@ internal static class AccessibilityServer
     private static (string body, string header) BuildBody(string query, string requestBody)
     {
         string token = "?";
+        // Refuse repeated expensive walks and let one request probe recovery.
+        if (!ComposeBreaker.ShouldAttempt(out long generation)) return BusyPage(token, null);
         try
         {
             // c=1 marks the companion's own refresh (app.js). Only then is the composed shape noted:
@@ -1504,29 +1600,24 @@ internal static class AccessibilityServer
             // Begin/End bracket lets the settle tick defer a restructure it would otherwise race
             // against this compose (see SseStreamer).
             bool companion = Query.Str(query, "c") == "1";
-            // The previous compose of this screen ran out of time. Re-running it would cost the same
-            // main thread and fail the same way, so answer with the state it already reported rather
-            // than freezing the game to rediscover it (see ComposeBreaker).
-            if (!ComposeBreaker.ShouldAttempt()) return BusyPage(token, null);
             if (companion) SseStreamer.CompanionComposeBegin();
             try
             {
                 (string body, string title, token, string shape, string language, var captured) = ComposeBody(noteShape: companion);
                 bool complete = false;
+                bool provisional = false;
                 if (shape != null)
                 {
                     // Provisional: the page rendered a gap the game may simply not have filled yet —
                     // a control whose label was still binding, or a streamed table whose list was not
                     // realized at compose time. Neither changes the game's structural shape, so the
                     // shape gate alone would leave the player on the gap until they refresh.
-                    bool provisional = body.Contains(Adapters.ButtonAdapter.UnlabeledIconButton)
+                    provisional = body.Contains(Adapters.ButtonAdapter.UnlabeledIconButton)
                         || body.Contains(Speech.Degrade.UnknownControl)
                         || body.Contains(HtmlRenderer.TableNotLoadedNote)
                         || body.Contains(HtmlRenderer.ProvisionalComment);
-                    SseStreamer.NoteComposedShape(shape, provisional);
                     complete = !provisional && captured?.Index != null;
                 }
-                ComposeBreaker.NoteSucceeded();
                 // FM27 recreates a history page's BindingRoot on return. Keep
                 // cursor memory attached to its actual native history slot,
                 // only when this body still describes the interactive page.
@@ -1535,6 +1626,10 @@ internal static class AccessibilityServer
                 if (complete && history.Message) header += "\r\nX-FM-Message-Complete: 1";
                 if (complete && history.ReadAt > 0)
                     header += "\r\nX-FM-Screen-At: " + history.ReadAt.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                // A failed history read returns a status fragment. Its native
+                // shape must never certify the discarded body for the SSE loop.
+                if (shape != null) SseStreamer.NoteComposedShape(shape, provisional);
+                ComposeBreaker.NoteSucceeded(generation);
                 return (body, header);
             }
             finally
@@ -1552,7 +1647,7 @@ internal static class AccessibilityServer
             // cannot be composed within the budget, so the retry is refused instead of run.
             if (ex is TimeoutException or MainThreadDispatcher.AbandonedException)
             {
-                ComposeBreaker.NoteTimedOut();
+                ComposeBreaker.NoteTimedOut(generation);
                 // A TimeoutException already carries the surface's own sentence; an abandoned walk
                 // does not, so BusyPage composes one.
                 return BusyPage(token, ex is TimeoutException ? ex.Message : null);
@@ -1561,6 +1656,7 @@ internal static class AccessibilityServer
             return ($"<h1>{message}</h1><p role=\"status\" aria-live=\"assertive\">{message}</p>",
                     RuntimeSurface.BodyHeader(token,"Screen unavailable.",language:"en"));
         }
+        finally { ComposeBreaker.ReleaseProbe(generation); }
     }
 
     // The out-of-time page: the surface's own health sentence, naming the state the player is in and
@@ -1578,7 +1674,8 @@ internal static class AccessibilityServer
             modHoldingMainThread: true);
         var message = ServerText.Escape(status);
         return ($"<h1>{message}</h1><p role=\"status\" aria-live=\"assertive\">{message}</p>",
-                RuntimeSurface.BodyHeader(token,status,language:"en"));
+                RuntimeSurface.BodyHeader(token,status,language:"en")
+                + $"\r\nX-FM-Compose-Retry-Ms: {ComposeBreaker.CooldownMs}");
     }
 
     private static (string body, string header) Version(string query, string requestBody)

@@ -88,6 +88,17 @@ internal static class DateSelectorSession
 
         DateSelectorAdapter adapter = null;
         Func<string> conditionGuard = null, valueGuard = null;
+        string ValidateOwner()
+        {
+            // A virtualized condition has its own non-scrolling row guard.
+            // For ordinary fields re-resolve the handle without accepting
+            // another widget that has reused the same screen id.
+            if (conditionGuard != null) return conditionGuard();
+            var current = ServerHandles.ResolveDateHandle(id, out var error, expectedContext);
+            if (current == null) return error;
+            return current.BackingElement.Pointer == adapter.BackingElement.Pointer
+                ? null : "That date field changed. Refresh the screen.";
+        }
         try
         {
             bool retry;
@@ -107,7 +118,13 @@ internal static class DateSelectorSession
                     }
                     conditionGuard = ServerHandles.CaptureConditionValidation(id);
                     valueGuard = ServerHandles.CaptureConditionValueValidation(id);
+                    bool hadPopup = DropdownSessionManager.HasOpenSession;
                     DropdownSessionManager.CloseCurrentOnMainThread();
+                    if (hadPopup)
+                    {
+                        var changed = ServerHandles.ValidateScreen(expectedScreen) ?? ValidateOwner();
+                        if (changed != null) return changed;
+                    }
                     // Reject a controller-disabled month/year up front, with no popup flicker. This is
                     // a pre-check for a crisp message, not the correctness gate (the post-apply verify
                     // is): if it throws, warn and proceed so the verify still decides truthfully.
@@ -131,7 +148,7 @@ internal static class DateSelectorSession
             var progress = new DateGridProgress(year, month);
             bool selected = WaitFor(() =>
             {
-                err = ServerHandles.ValidateScreen(expectedScreen) ?? conditionGuard?.Invoke();
+                err = ServerHandles.ValidateScreen(expectedScreen) ?? ValidateOwner();
                 if (err != null) return true;
                 if (!adapter.IsPopupVisible()) return false;
                 switch (adapter.ObserveGrid(progress, out int yearIndex))
@@ -149,17 +166,27 @@ internal static class DateSelectorSession
                 return false;
             }, ValueTimeoutMs);
             if (!selected) err = "The date picker did not reach that month.";
-            if (err != null) return FailAndClose(adapter, err, expectedScreen, conditionGuard);
+            if (err != null) return FailAndClose(adapter, err, expectedScreen, ValidateOwner);
             Thread.Sleep(DaySettleMs);
 
             err = MainThreadDispatcher.Invoke<string>(() =>
             {
-                var stale = ServerHandles.ValidateScreen(expectedScreen) ?? conditionGuard?.Invoke();
+                var stale = ServerHandles.ValidateScreen(expectedScreen) ?? ValidateOwner();
                 if (stale != null) return stale;
-                adapter.ClickConfirm(); return null;
+                if (!adapter.IsPopupVisible()) return "The date picker closed before confirmation.";
+                if (!adapter.IsDateEnabled(year, month, day)) return "That date is not available.";
+                try { adapter.ClickConfirm(); }
+                catch (Exception ex)
+                {
+                    // The picker can commit and close before the callback throws.
+                    // The original field's selected date still decides the result.
+                    ServerText.LogBackground("date confirmation interrupted: " + ex.Message);
+                }
+                return null;
             });
-            if (err != null) return FailAndClose(adapter, err, expectedScreen, conditionGuard);
+            if (err != null) return FailAndClose(adapter, err, expectedScreen, ValidateOwner);
             string result = null;
+            bool interrupted = false;
             WaitFor(() =>
             {
                 if (ServerHandles.ValidateScreen(expectedScreen) != null)
@@ -167,23 +194,36 @@ internal static class DateSelectorSession
                     result = "The screen changed before the date change could be confirmed. Check the current game state.";
                     return true;
                 }
-                var changed = valueGuard?.Invoke();
+                var changed = ValidateOwner() ?? valueGuard?.Invoke();
                 if (changed != null)
                 {
                     result = changed;
                     return true;
                 }
-                if (adapter.IsPopupVisible() || adapter.IsUnset ||
-                    !adapter.TryGetSelectedDateTime(out int gd, out int gm, out int gy) ||
-                    gd != day || gm != month || gy != year) return false;
-                result = "Set to " + adapter.GetLabel();
+                try
+                {
+                    if (adapter.IsPopupVisible() || adapter.IsUnset ||
+                        !adapter.TryGetSelectedDateTime(out int gd, out int gm, out int gy) ||
+                        gd != day || gm != month || gy != year) return false;
+                }
+                catch (Exception ex)
+                {
+                    if (!interrupted) ServerText.LogBackground("date readback interrupted: " + ex.GetType().Name);
+                    interrupted = true;
+                    return false;
+                }
+                string label = null;
+                try { label = adapter.GetLabel(); }
+                catch (Exception ex) { ServerText.LogBackground("date label unavailable: " + ex.GetType().Name); }
+                result = "Set to " + (string.IsNullOrWhiteSpace(label) ? DateFieldText.ToDmy(year, month, day) : label);
                 return true;
             }, ValueTimeoutMs);
-            return result ?? FailAndClose(adapter, "Could not set that date.", expectedScreen, conditionGuard);
+            return result ?? FailAndClose(adapter, "The date change could not be confirmed. Check the current field before trying again.",
+                expectedScreen, ValidateOwner);
         }
         catch (Exception ex)
         {
-            return FailAndClose(adapter, ServerText.Failure("Date change failed.", ex), expectedScreen, conditionGuard);
+            return FailAndClose(adapter, ServerText.Failure("Date change failed.", ex), expectedScreen, ValidateOwner);
         }
     }
 

@@ -27,6 +27,7 @@ public sealed class StreamedTableReader<TRow>
 {
     public sealed class Ops
     {
+        public int ExpectedTotal = -1; // row count observed before reading, or unknown
         public Func<int, int> ScrollAndCheckReady;            // scroll the row in; not-ready cell count (0 = ready), or < 0 if it does not exist
         // Re-check the realized row's not-ready count; the poll that observes 0 also reads the row's
         // cells in the same step. A poll observing pending > 0 may return default for the row — the
@@ -41,9 +42,8 @@ public sealed class StreamedTableReader<TRow>
     public sealed class Result
     {
         public readonly List<TRow> Rows;
-        // The read stopped short of the rows it was asked for because a budget ran out: this window
-        // is INCOMPLETE, and the rows missing from it are missing from the surface with no other
-        // signal. Distinct from MoreRows, which is the ordinary "the table continues past here".
+        // A spent budget or a row recycled before capture left a gap in this
+        // window. MoreRows is the ordinary "the table continues past here".
         public readonly bool Incomplete;
         // A row exists immediately past the window that was read. For an unpaged caller that means
         // the table was cut off; for a paged one it just means there is a next page.
@@ -81,21 +81,27 @@ public sealed class StreamedTableReader<TRow>
         long start = ops.NowMs();
         bool incomplete = false;
         int idx = startIndex;
-        int end = startIndex + _maxRows;
+        int end = (int)Math.Min((long)startIndex + _maxRows, int.MaxValue);
         for (; idx < end; idx++)
         {
             if (ops.NowMs() - start >= _totalBudgetMs) { incomplete = true; break; }
             int pending0 = ops.ScrollAndCheckReady(idx);
-            if (pending0 < 0) return new Result(rows, false, false); // past the last row
+            // A missing realized row may mean the end of a list of unknown
+            // size. If a known count extends beyond it, the page is incomplete.
+            if (pending0 < 0) return new Result(rows, incomplete || idx < ops.ExpectedTotal, false);
             var (row, captured) = SettleRow(ops, idx, pending0, start);
             // Not captured means the row was already ready at scroll, a budget was spent before a
             // poll, or a budget cut a stuck row off: all three read once, at the row's honest
             // current state.
-            rows.Add(captured ? row : ops.ReadRow(idx));
+            var model = captured ? row : ops.ReadRow(idx);
+            // Keep a missing row's position for consumers that use native
+            // indices. The renderer skips the null and reports the gap.
+            if (model is null) incomplete = true;
+            rows.Add(model);
         }
         // Stopped at the cap (not a missing row, not the budget): more rows only if a further row
         // actually exists, so a window ending exactly on the last row does not falsely claim more.
-        bool moreRows = !incomplete && idx == end && ops.ScrollAndCheckReady(end) >= 0;
+        bool moreRows = idx == end && end < int.MaxValue && ops.ScrollAndCheckReady(end) >= 0;
         return new Result(rows, incomplete, moreRows);
     }
 

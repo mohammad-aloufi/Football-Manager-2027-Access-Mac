@@ -79,6 +79,7 @@ internal static class DropdownSessionManager
     // Touched only on the main thread (inside Invoke) except for null checks on request
     // threads, which SessionGate serializes.
     private static List<Level> _levels;
+    internal static bool HasOpenSession => _levels != null || SearchDropdownSession.HasOpenSession;
 
     // Handle id the live session was opened for (the standalone dropdown's id, or the player
     // card's). Set with _levels, nulled with it in CloseCurrentOnMainThread.
@@ -122,6 +123,17 @@ internal static class DropdownSessionManager
 
     // --- Entry points (request thread) ---
 
+    internal static string CloseForOpenOnMainThread(string expectedScreen)
+    {
+        var stale = ServerHandles.ValidateScreen(expectedScreen);
+        if (stale != null) return stale;
+        bool hadPopup = HasOpenSession;
+        CloseCurrentOnMainThread();
+        // The native hide callback can replace the screen before the new
+        // control is resolved. Keep the original request's owner.
+        return hadPopup ? ServerHandles.ValidateScreen(expectedScreen) : null;
+    }
+
     public static string Open(string id, string expectedScreen = null, string expectedContext = null)
     {
         lock (SessionGate)
@@ -142,10 +154,9 @@ internal static class DropdownSessionManager
             {
                 (err, retries) = MainThreadDispatcher.Invoke(() =>
                 {
-                    var stale = ServerHandles.ValidateScreen(expectedScreen);
+                    var stale = CloseForOpenOnMainThread(expectedScreen);
                     if (stale != null) return (stale, false);
                     bool acrossFrames = ServerHandles.DispatchesAcrossFrames(id);
-                    CloseCurrentOnMainThread();
                     // Scroll once. Re-scrolling every read restarts the native
                     // row's asynchronous bind and can keep its control disabled.
                     bool scroll = !scrolled;
@@ -156,7 +167,7 @@ internal static class DropdownSessionManager
                     adapter.ShowPopup();
                     _levels = new List<Level> { new Level { Adapter = adapter, PlayerChange = MatchPlayerChange.ForPicker(adapter) } };
                     _ownerId = id;
-                    _conditionGuard = ServerHandles.CaptureConditionValidation(id);
+                    _conditionGuard = ServerHandles.CaptureDropdownValidation(id, adapter.BackingElement.Pointer);
                     _ownerContext = expectedContext;
                     _ownerScreen = ServerText.ScreenToken(InteractivePanels.Current());
                     return ((string)null, acrossFrames);
@@ -179,16 +190,18 @@ internal static class DropdownSessionManager
     // Like Open, but returns the in-game player card's inline panel (info rows as text,
     // each selectable sub-menu as its own lazy select) instead of a single select fragment.
     // The root session stays open so the sub-selects can /dropdown/expand their children.
-    public static string OpenPanel(string cardId)
+    public static string OpenPanel(string cardId, string expectedScreen = null)
     {
         lock (SessionGate)
         try
         {
             string err = MainThreadDispatcher.Invoke<string>(() =>
             {
-                CloseCurrentOnMainThread();
+                var stale = CloseForOpenOnMainThread(expectedScreen);
+                if (stale != null) return stale;
                 var adapter = ServerHandles.ResolveDropdownHandle(cardId, out var error);
                 if (adapter == null) return error;
+                if (adapter.IsDisabled()) return "This control is not available right now.";
                 adapter.ShowPopup();
                 _levels = new List<Level> { new Level { Adapter = adapter } };
                 _ownerId = cardId;
@@ -275,31 +288,51 @@ internal static class DropdownSessionManager
 
             var preparation = PrepareRequestedChoice(path, index);
             if (preparation != null) return preparation;
+            Level parent = null;
+            string screen = null;
+            IntPtr openedChild = IntPtr.Zero;
             var openError = MainThreadDispatcher.Invoke(() =>
             {
                 var level = ResolveAndPop(path, out var error);
                 error ??= _conditionGuard?.Invoke();
                 error ??= level == null ? SessionGoneMessage : ChoiceAvailabilityError(level, index);
                 if (error != null) return error;
-                level.Adapter.TriggerChildOpen(index);
+                parent = level;
+                screen = _ownerScreen;
+                openedChild = level.Adapter.TriggerChildOpen(index);
                 return (string)null;
             });
             if (openError != null) return openError;
 
+            // A native callback can change the parent or owning rule while
+            // the child is binding. Never attach the old request to a new menu.
+            string ValidateParent()
+            {
+                if (!ReferenceEquals(TopOrNull, parent)) return SessionGoneMessage;
+                var stale = ServerHandles.ValidateScreen(screen) ?? _conditionGuard?.Invoke();
+                if (stale != null) return stale;
+                return _levels[0].Adapter.IsDisabled() ? "This control is not available right now." : null;
+            }
+            string adoptionError = null;
             bool adopted = WaitFor(() =>
             {
-                var top = TopOrNull;
-                if (top == null) return false;
-                var child = top.Adapter.GetVisibleChildAdapter(index);
+                adoptionError = ValidateParent();
+                if (adoptionError != null) return true;
+                var child = parent.Adapter.GetVisibleChildAdapter(index);
                 if (child == null) return false;
+                adoptionError = ValidateParent();
+                if (child.BackingElement.Pointer != openedChild)
+                    adoptionError = "The submenu changed. Close and reopen the dropdown.";
+                if (adoptionError != null) return true;
                 _levels.Add(new Level
                 {
                     Adapter = child, ParentIndex = index,
-                    PlayerChange = top.PlayerChange != null && (!top.PlayerChange.Quick || top.Substitution == index)
-                        ? top.PlayerChange : null
+                    PlayerChange = parent.PlayerChange != null && (!parent.PlayerChange.Quick || parent.Substitution == index)
+                        ? parent.PlayerChange : null
                 });
                 return true;
             }, VisibleTimeoutMs, "adoptChild");
+            if (adoptionError != null) return adoptionError;
             if (!adopted) return "The submenu did not open.";
 
             Thread.Sleep(SettleMs);
@@ -367,9 +400,26 @@ internal static class DropdownSessionManager
                     ? !level.Checked[index] : null;
                 if (_levels.Count == 1)
                 {
-                    var valueChoices = !level.ScrollMode && level.Checked == null && Array.IndexOf(level.HasChildren, true) < 0
+                    var valueChoices = playerChange == null && !level.ScrollMode && level.Checked == null && Array.IndexOf(level.HasChildren, true) < 0
                         ? level.Choices : null;
-                    bool committed = level.Adapter.ConfirmSelection(index, valueChoices, out valueKey);
+                    bool committed;
+                    try { committed = level.Adapter.ConfirmSelection(index, valueChoices, out valueKey); }
+                    catch (Exception ex) when (playerChange != null || valueKey != 0)
+                    {
+                        // The selection callback can run before the menu throws.
+                        // A captured value binding can also verify an ordinary choice.
+                        LogError("Selection interrupted: " + Diagnose(ex));
+                        if (playerChange == null)
+                        {
+                            CloseCurrentOnMainThread();
+                            if (level.SelectedIndex == index)
+                                return (Label: (string)null, Err: "The dropdown selection could not be confirmed.",
+                                    Defer: false, Now: (bool?)null);
+                            valueAdapter = level.Adapter;
+                            return (Label: label, Err: (string)null, Defer: false, Now: nowChecked);
+                        }
+                        return (Label: label, Err: (string)null, Defer: true, Now: nowChecked);
+                    }
                     if (valueKey != 0) valueAdapter = level.Adapter;
                     // A refused commit never reached the code that hides the popup, so the session
                     // must stand it down itself before forgetting about it. Otherwise the popup is
@@ -393,19 +443,39 @@ internal static class DropdownSessionManager
                     }
                     return (Label: label, Err: (string)null, Defer: false, Now: nowChecked);
                 }
-                level.Adapter.ConfirmLeafSelection(index);
+                try { level.Adapter.ConfirmLeafSelection(index); }
+                catch (Exception ex) when (playerChange != null)
+                {
+                    LogError("Player selection interrupted: " + Diagnose(ex));
+                }
                 return (Label: label, Err: (string)null, Defer: true, Now: nowChecked);
             });
             if (result.Err != null) return result.Err;
 
             bool verified = false;
             if (playerChange != null)
-                WaitFor(() => playerChange.Observe(out verified), VisibleTimeoutMs, "matchPlayerReadback");
-            if (result.Defer)
+            {
+                const string unconfirmed = "The player change could not be confirmed. Check the current team before trying again.";
+                try
+                {
+                    WaitFor(() => playerChange.Observe(out verified), VisibleTimeoutMs, "matchPlayerReadback");
+                    if (result.Defer)
+                        MainThreadDispatcher.Invoke<object>(() => { CloseCurrentOnMainThread(); return null; });
+                }
+                catch (Exception ex)
+                {
+                    LogError("Player readback or menu cleanup interrupted: " + Diagnose(ex));
+                    // Cleanup cannot undo an observed change. Only retry the
+                    // idempotent session close, never the player selection.
+                    return FailAndClose(verified ? DropdownHtml.StripRichText(result.Label) + " selected" : unconfirmed);
+                }
+                if (!verified) return unconfirmed;
+            }
+            else if (result.Defer)
             {
                 // Mirror the speech handler's deferred hide: the selection event needs
                 // frames to process before the hierarchy is torn down.
-                if (playerChange == null) Thread.Sleep(2 * FrameMs + 10);
+                Thread.Sleep(2 * FrameMs + 10);
                 MainThreadDispatcher.Invoke<object>(() =>
                 {
                     // Guarded because the sleep above is a window in which the session can be torn
@@ -423,13 +493,8 @@ internal static class DropdownSessionManager
                 deferredHide = true;
             }
             // Commands without a readable value still need time to propagate.
-            if (playerChange != null)
-            {
-                if (!verified)
-                    return "The player change could not be confirmed. Check the current team before trying again.";
-            }
-            else if (valueAdapter == null) Thread.Sleep(SelectionSettleMs);
-            if (valueAdapter != null)
+            if (playerChange == null && valueAdapter == null) Thread.Sleep(SelectionSettleMs);
+            if (playerChange == null && valueAdapter != null)
             {
                 if (!DropdownReadback.Confirm(
                     () => MainThreadDispatcher.Invoke(() => valueAdapter.ReadValueBinding(valueKey)),
@@ -492,7 +557,9 @@ internal static class DropdownSessionManager
             // A close aimed at a session that is no longer the live one must not tear down the
             // session that replaced it — the caller's popup already closed when the replacement
             // opened, so there is nothing left to do.
-            if (!string.IsNullOrEmpty(owner) && _levels != null && owner != _ownerId)
+            // A search can now own the shared popup while no ordinary stack
+            // exists. A targeted close must never tear down that search.
+            if (!string.IsNullOrEmpty(owner) && (_levels == null || owner != _ownerId))
                 return "Dropdown closed.";
             return MainThreadDispatcher.Invoke(() =>
             {
@@ -671,7 +738,7 @@ internal static class DropdownSessionManager
         l.HasChildren = l.Adapter.BuildHasChildrenArray();
         stage = 4;
         tChildren = watch.ElapsedMilliseconds - tCount - tRead;
-        l.SelectedIndex = l.Adapter.GetSelectedIndex();
+        l.SelectedIndex = l.Adapter.GetInitialCursor(choices, l.HasChildren);
         stage = 5;
         tSelected = watch.ElapsedMilliseconds - tCount - tRead - tChildren;
         l.ScrollMode = total > choices.Count;
@@ -775,7 +842,8 @@ internal static class DropdownSessionManager
 
     private static string ChoiceAvailabilityError(Level level, int index)
     {
-        if (!level.Adapter.TryReadChoiceDisabled(index, out var disabled))
+        if (index < 0 || index >= level.Choices.Count
+            || !level.Adapter.TryReadChoiceDisabled(index, out var disabled, level.Choices[index]))
             return "The option row is not ready. Close and reopen the dropdown.";
         return disabled ? "This option is not available right now." : null;
     }
@@ -823,6 +891,16 @@ internal static class DropdownSessionManager
             return null;
         }
 
+        // Check again in the same Unity slice as the scroll or selection.
+        // A native transition can happen before the next body clears the stack.
+        error = ServerHandles.ValidateScreen(_ownerScreen);
+        if (error != null) return null;
+        if (_levels[0].Adapter.IsDisabled())
+        {
+            error = "This control is not available right now.";
+            return null;
+        }
+
         var parts = string.IsNullOrEmpty(path) ? Array.Empty<string>() : path.Split('.');
         int target = parts.Length;
         if (target >= _levels.Count)
@@ -839,13 +917,31 @@ internal static class DropdownSessionManager
             }
         }
 
-        while (_levels.Count - 1 > target)
+        var levels = _levels;
+        var requested = levels[target];
+        var screen = _ownerScreen;
+        while (levels.Count - 1 > target)
         {
-            var child = _levels[_levels.Count - 1];
-            _levels.RemoveAt(_levels.Count - 1);
+            var child = levels[levels.Count - 1];
+            levels.RemoveAt(levels.Count - 1);
             child.Adapter.HideEntireHierarchy();
+            // Closing a native child can replace the session or change the
+            // screen before the next hide or the requested parent action.
+            if (!ReferenceEquals(_levels, levels) || levels.Count <= target
+                || !ReferenceEquals(levels[target], requested))
+            {
+                error = "Stale dropdown state. Close and reopen the dropdown.";
+                return null;
+            }
+            error = ServerHandles.ValidateScreen(screen) ?? _conditionGuard?.Invoke();
+            if (error != null) return null;
+            if (levels[0].Adapter.IsDisabled())
+            {
+                error = "This control is not available right now.";
+                return null;
+            }
         }
-        return _levels[target];
+        return requested;
     }
 
     // --- Helpers ---
@@ -856,13 +952,36 @@ internal static class DropdownSessionManager
     private static bool WaitForPopupWithReshow()
     {
         long start = Environment.TickCount64;
-        if (WaitFor(() => TopOrNull?.Adapter.IsPopupVisible() ?? false, ShowWaitMs, "popupVisible")) return true;
-        while (Environment.TickCount64 - start < VisibleTimeoutMs)
+        bool retry = false;
+        do
         {
-            Log("popup not visible after ShowPopup, re-invoking");
-            MainThreadDispatcher.Invoke<object>(() => { TopOrNull?.Adapter.ShowPopup(); return null; });
-            if (WaitFor(() => TopOrNull?.Adapter.IsPopupVisible() ?? false, ShowWaitMs, "popupVisibleReshow")) return true;
+            bool first = true;
+            bool visible = false;
+            bool finished = WaitFor(() =>
+            {
+                var level = TopOrNull;
+                if (level == null) return true;
+                // Avoid rebuilding the screen signature on every idle poll.
+                // Revalidate before a retry and again when the popup appears.
+                if (first && ServerHandles.ValidateScreen(_ownerScreen) != null) return true;
+                if (first && retry)
+                {
+                    if (level.Adapter.IsDisabled()) return true;
+                    Log("popup not visible after ShowPopup, re-invoking");
+                    level.Adapter.ShowPopup();
+                }
+                if (level.Adapter.IsPopupVisible())
+                {
+                    visible = first && !retry || ServerHandles.ValidateScreen(_ownerScreen) == null;
+                    return true;
+                }
+                first = false;
+                return false;
+            }, ShowWaitMs, retry ? "popupVisibleReshow" : "popupVisible");
+            if (finished) return visible;
+            retry = true;
         }
+        while (Environment.TickCount64 - start < VisibleTimeoutMs);
         return false;
     }
 

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace FM27Access.Plugin.Server;
@@ -34,6 +35,7 @@ internal static class HttpRequestReader
         private int offset, available;
         internal ConnectionReader(Stream stream) => this.stream = stream;
         internal bool HasBufferedData => offset < available;
+        internal bool RequestStarted { get; private set; }
         private int ReadByte()
         {
             if (offset == available) { available = stream.Read(buffer, 0, buffer.Length); offset = 0; }
@@ -41,6 +43,7 @@ internal static class HttpRequestReader
         }
         internal Request? Read()
         {
+        RequestStarted = false;
         var data = new List<byte>();
         int end = -1;
         while (end < 0)
@@ -51,6 +54,7 @@ internal static class HttpRequestReader
                 if (data.Count == 0) return null;
                 throw new ProtocolException("Incomplete request headers.");
             }
+            RequestStarted = true;
             data.Add((byte)next);
             int n = data.Count;
             if (n >= 4 && data[n-4] == 13 && data[n-3] == 10 && data[n-2] == 13 && data[n-1] == 10) end = n-4;
@@ -58,11 +62,13 @@ internal static class HttpRequestReader
                 throw new ProtocolException("Request headers are too large.", 431);
         }
 
-        byte[] bytes = data.ToArray();
-        var lines = Encoding.ASCII.GetString(bytes, 0, end).Split(new[] { "\r\n" }, StringSplitOptions.None);
+        // The list is complete and local to this read. Decode only its
+        // header bytes without copying them into a second temporary array.
+        var lines = Encoding.ASCII.GetString(CollectionsMarshal.AsSpan(data)[..end])
+            .Split(new[] { "\r\n" }, StringSplitOptions.None);
         var start = lines[0].Split(' ');
         if (start.Length != 3 || !Token(start[0]) || !start[1].StartsWith("/", StringComparison.Ordinal)
-            || start[1].IndexOfAny(new[] { '\r', '\n', '\t', '\0' }) >= 0
+            || !ValidTarget(start[1])
             || (start[2] != "HTTP/1.1" && start[2] != "HTTP/1.0"))
             throw new ProtocolException("Invalid request line.");
 
@@ -72,9 +78,10 @@ internal static class HttpRequestReader
         {
             int colon = lines[i].IndexOf(':');
             if (colon <= 0 || !Token(lines[i].Substring(0, colon))) throw new ProtocolException("Invalid request header.");
-            string name = lines[i].Substring(0, colon), value = lines[i].Substring(colon + 1).Trim();
+            string name = lines[i].Substring(0, colon), value = lines[i].Substring(colon + 1);
             foreach (char ch in value)
                 if (ch < 32 && ch != '\t' || ch == 127) throw new ProtocolException("Invalid request header value.");
+            value = value.Trim(' ', '\t');
             if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase)) transferEncoding = true;
             if (name.Equals("Connection", StringComparison.OrdinalIgnoreCase))
                 foreach (string option in value.Split(','))
@@ -121,6 +128,13 @@ internal static class HttpRequestReader
 
     // Compatibility helper for existing one-request callers/tests.
     internal static Request? Read(Stream stream) => new ConnectionReader(stream).Read();
+
+    private static bool ValidTarget(string value)
+    {
+        foreach (char ch in value)
+            if (ch <= 32 || ch == 127) return false;
+        return true;
+    }
 
     private static bool Token(string value)
     {

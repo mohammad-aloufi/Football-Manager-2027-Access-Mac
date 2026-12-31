@@ -56,6 +56,7 @@ internal static class SseStreamer
     private static readonly PossessionArbiter SharedPossession = new();
     private static readonly object PossessionGate = new();
     private static TurnoverClaim _turnoverClaim;
+    private static long _lastPossessionRead;
 
     /// <summary>The shared claim gate's played high-water, read under the lock that guards it.</summary>
     private static int TurnoverHighWater()
@@ -63,20 +64,23 @@ internal static class SseStreamer
         lock (PossessionGate) return _turnoverClaim.HighWater;
     }
 
-    private static volatile int _actionEpoch;
-    private static volatile string _actionBaselineShape;
+    // Each stream must consume the value that belongs to the epoch it saw.
+    // Writers serialize publication only. Readers take a single immutable
+    // reference and never hold a lock across a native read or a socket write.
+    private sealed record StreamNotice(int Epoch, string Value);
+    private static readonly object PublicationGate = new();
+    private static volatile StreamNotice _actionNotice = new(0, null);
 
     // Sim arrival: the arrival report signals a screen-changing simulation so the companion
     // lands focus on the new page's content heading. The token names the arrival page — the
     // client only focuses when its rendered token matches, so a late event can never yank
     // focus on an unrelated screen. Written on the main thread, read by the SSE threads.
-    private static volatile int _simArriveEpoch;
-    private static volatile string _simArriveToken;
+    private static volatile StreamNotice _simArrival = new(0, null);
 
     public static void NotifySimArrival(string token)
     {
-        _simArriveToken = token;
-        _simArriveEpoch++;
+        lock (PublicationGate)
+            _simArrival = new StreamNotice(_simArrival.Epoch + 1, token);
     }
 
     // The structural shape the last companion-served /body reflected (noted by BuildBody for
@@ -186,8 +190,8 @@ internal static class SseStreamer
     // so the mutation's follow-up (sync or async) is detected and morphed in.
     public static void ArmSettleAfterAction(string baselineShape)
     {
-        _actionBaselineShape = baselineShape;
-        _actionEpoch++;
+        lock (PublicationGate)
+            _actionNotice = new StreamNotice(_actionNotice.Epoch + 1, baselineShape);
     }
 
     // --- SSE stream (dedicated thread per connection) ---
@@ -384,6 +388,8 @@ internal static class SseStreamer
             // off speech in progress. See Navigation.CommentaryFillerGate.
             var fillerGate = new Navigation.CommentaryFillerGate();
             var lastSnapshot = new Dictionary<string, string>();
+            long seenStaleRevision = 0;
+            long seenRecovery = InteractivePanels.RecoveryRevision;
             OnlineLobbySurface.SearchState? lastLobbySearch = null;
             ShuffleDraftSurface.ChoiceState? lastDraftChoices = null;
             ScreenWalker.TacticWizardActionState? lastTacticWizardAction = null;
@@ -404,8 +410,8 @@ internal static class SseStreamer
             // Step 4: when an in-panel action arms the window, the first in-window tick re-reads
             // unconditionally (catching even a pure attribute/disabled change that the structural
             // shape hash would miss), then the window shape-gates as usual.
-            int seenEpoch = _actionEpoch;
-            int seenSimArrive = _simArriveEpoch;
+            int seenEpoch = _actionNotice.Epoch;
+            int seenSimArrive = _simArrival.Epoch;
             bool settleForced = false;
             // The next sub-tick's scheduled instant; see the sleep at the foot of the loop.
             long nextTickAt = Environment.TickCount64;
@@ -434,6 +440,7 @@ internal static class SseStreamer
                 Dictionary<string, string> snapshot = lastSnapshot;
                 long valuesReadAt = 0;
                 long screenReadAt = 0;
+                long sampledStaleRevision = seenStaleRevision;
                 string shape = null;
                 var lobbySearch = lastLobbySearch;
                 var draftChoices = lastDraftChoices;
@@ -455,6 +462,7 @@ internal static class SseStreamer
                 float nearestMan = float.NaN;
                 int audioSlice = -1;
                 long audioSampleAtMs = now;
+                long audioReadAt = 0;
                 bool ff = lastFfActive;
                 float highlightSpeed = 4;
                 int minimumSkippedSlices = 0;
@@ -487,8 +495,10 @@ internal static class SseStreamer
                 // Same reasoning for a render that failed closed on a transient panel-set read: the
                 // player was left on an "unavailable" page while the screen beneath it very likely did
                 // not change, so nothing would move the token to refresh them off it.
-                if (InteractivePanels.ConsumeRecovered())
+                long recovery = InteractivePanels.RecoveryRevision;
+                if (seenRecovery != recovery)
                 {
+                    seenRecovery = recovery;
                     lastToken = null;
                     ServerText.LogBackground("[SSE] panel-set query recovered, forcing a re-read");
                 }
@@ -496,7 +506,7 @@ internal static class SseStreamer
                 {
                     try
                     {
-                        (token, snapshot, shape, commentary, score, cue, cueControl, oppCue, oppControl, outKind, inReplay, contested, air, pan, distRef, distOpp, drone, airLevel, pressRef, pressOpp, nearestMan, audioSlice, ff, filler, goal, restart, defence, shot, turnover, loadingActive, headerState, nativeEventMatch, highlightSpeed, audioSampleAtMs, minimumSkippedSlices) = MainThreadDispatcher.Invoke(() =>
+                        (token, snapshot, shape, commentary, score, cue, cueControl, oppCue, oppControl, outKind, inReplay, contested, air, pan, distRef, distOpp, drone, airLevel, pressRef, pressOpp, nearestMan, audioSlice, ff, filler, goal, restart, defence, shot, turnover, loadingActive, headerState, nativeEventMatch, highlightSpeed, audioSampleAtMs, minimumSkippedSlices, audioReadAt) = MainThreadDispatcher.Invoke(() =>
                         {
                             // Playback advances on Unity frames. Their unscaled clock is
                             // fixed at frame start; callback wall time also includes queued
@@ -528,8 +538,11 @@ internal static class SseStreamer
                                         t = ServerText.ScreenToken(set);
                                         screenReadAt = NavigatorIndex.ScreenObservation(t, valuesReadAt);
                                         if (LiveValues.RenderedToken == null || ActionScreen.Matches(LiveValues.RenderedToken, t))
+                                        {
                                             snap = LiveValues.Snapshot(set);
-                                        lobbySearch = OnlineLobbySurface.ReadSearchState(set);
+                                            sampledStaleRevision = LiveValues.StaleRevision;
+                                        }
+                                        lobbySearch = OnlineLobbySurface.ReadSearchState(set, lastLobbySearch);
                                         draftChoices = ShuffleDraftSurface.ReadChoiceState(set);
                                         tacticWizardAction = ScreenWalker.ReadTacticWizardAction(set);
                                         lateText = t == lastToken && LateText.ReadAgain(t);
@@ -599,6 +612,7 @@ internal static class SseStreamer
                             float pRef = float.NaN;
                             float pOpp = float.NaN;
                             float nm = float.NaN;
+                            long audioRevision = 0;
                             try
                             {
                                 var (control, zone, oppCtl, oppZone, outNow, inRep, contestedNow, airNow, panNow, distRefNow, distOppNow, droneNow, airLevelNow, sliceNow, pressRefNow, pressOppNow, nearestNow) = MatchBallLocation.ComputeMatchAudio();
@@ -619,6 +633,7 @@ internal static class SseStreamer
                                 pRef = pressRefNow;
                                 pOpp = pressOppNow;
                                 nm = nearestNow;
+                                audioRevision = NativeValueRevision.Next();
                             }
                             catch (Exception ex)
                             {
@@ -702,7 +717,7 @@ internal static class SseStreamer
                                 catch (Exception ex) { ServerText.LogBackground($"Filler read failed: {ex.Message}"); }
                             }
 
-                            return (t, snap, shp, c, s, cu, ctl, ocu, octl, ok, replay, ct, ar, pn, dRef, dOpp, drn, alv, pRef, pOpp, nm, slc, ffNow, fl, gs, rs, ds, shs, tos, loading, hdr, MatchBallLocation.CurrentMatch()?.Pointer ?? IntPtr.Zero, viewingSpeed, sampleAtMs, minimumGapSlices);
+                            return (t, snap, shp, c, s, cu, ctl, ocu, octl, ok, replay, ct, ar, pn, dRef, dOpp, drn, alv, pRef, pOpp, nm, slc, ffNow, fl, gs, rs, ds, shs, tos, loading, hdr, MatchBallLocation.CurrentMatch()?.Pointer ?? IntPtr.Zero, viewingSpeed, sampleAtMs, minimumGapSlices, audioRevision);
                         });
                     }
                     catch (Exception ex)
@@ -736,6 +751,7 @@ internal static class SseStreamer
                     shot = default; turnover = default;
                     goalQuiet = false; goalQuietSlice = 0; goalQuietLiveSinceMs = 0;
                     lastAudioSlice = int.MinValue;
+                    lastInReplay = null;
                     EventLog.Record("eventwindow", "native match changed; sound bookmarks reset");
                 }
                 // --- fast-forward / pause state, resolved BEFORE any emission so both halves can
@@ -840,13 +856,9 @@ internal static class SseStreamer
                 // otherwise it arms a settle window with the pre-mutation baseline and forces the
                 // first in-window tick to re-read unconditionally. Full ticks only — consuming the
                 // epoch on a sub-tick (which skips the settle logic) would silently lose the arm.
-                bool actionArmed = false;
-                if (fullTick)
-                {
-                    int actionEpoch = _actionEpoch;
-                    actionArmed = actionEpoch != seenEpoch;
-                    if (actionArmed) seenEpoch = actionEpoch;
-                }
+                var actionNotice = _actionNotice;
+                bool actionArmed = fullTick && actionNotice.Epoch != seenEpoch;
+                if (actionArmed) seenEpoch = actionNotice.Epoch;
 
                 // Hold a provisional unlabeled marker out of the values push (see MarkerHoldTicks).
                 // Full ticks only: a sub-tick carries lastSnapshot by reference and must never be
@@ -854,9 +866,11 @@ internal static class SseStreamer
                 if (fullTick && !ReferenceEquals(snapshot, lastSnapshot))
                     snapshot = markerHold.Apply(snapshot, lastSnapshot);
 
-                // Consumed here (not inside the dispatch) so the count this tick's Snapshot recorded
-                // is read exactly once; accumulates across sub-ticks, which take no snapshot.
-                int staleDrops = fullTick ? LiveValues.TakeStaleDrops() : 0;
+                // A failed or partial tick must not acknowledge a drop that
+                // the stream has yet to observe in a successful snapshot.
+                bool staleSources = fullTick && !ReferenceEquals(snapshot, lastSnapshot)
+                    && sampledStaleRevision != seenStaleRevision;
+                if (staleSources) seenStaleRevision = sampledStaleRevision;
 
                 bool sent = false;
                 bool searchChanged = fullTick && lobbySearch.HasValue && lastLobbySearch.HasValue
@@ -906,7 +920,7 @@ internal static class SseStreamer
                         // late structure is caught by the shape gate below. See
                         // docs/archive/plans/refresh-step-4-perf-plan.md.
                         settleDeadline = now + SettleWindowMs;
-                        settleSig = _actionBaselineShape;
+                        settleSig = actionNotice.Value;
                         stableTicks = 0;
                         // A new native action can replace content inside the
                         // same panel (medical severity tabs do so). Its initial
@@ -1039,12 +1053,12 @@ internal static class SseStreamer
                     }
 
                     // Stale tracked elements (a panel that rebuilt its controls in place, leaving the
-                    // value map pointing at the replaced ones — see LiveValues.DropStaleMarkerSources).
+                    // value map pointing at the replaced ones — see LiveValues.CheckSources).
                     // The map cannot serve honest values for this screen until a render re-registers
                     // it against the live elements, and the structural shape does not change when a
                     // control is swapped for its replacement, so the settle window never fires.
                     // Refetch: the same thing F5 did by hand.
-                    if (!sent && staleDrops > 0)
+                    if (!sent && staleSources)
                     {
                         WriteSse(stream, "event: restructure\ndata: 1\n\n");
                         EventLog.Record("restructure", "stale value sources");
@@ -1137,18 +1151,18 @@ internal static class SseStreamer
                 // score line when the match ends.
                 if (score != lastScore)
                 {
-                    WriteSse(stream, $"event: score\ndata: {ServerText.SseEscape(score ?? "")}\n\n");
+                    WriteSse(stream, $"id: {valuesReadAt}\nevent: score\ndata: {ServerText.SseEscape(score ?? "")}\n\n");
                     EventLog.Record("score", score ?? "");
                     lastScore = score;
                     sent = true;
                 }
                 // A screen-changing simulation just settled: tell the companion which page to
                 // land focus on (the token is the arrival page's identity).
-                int simEpoch = _simArriveEpoch;
-                if (simEpoch != seenSimArrive)
+                var arrivalNotice = _simArrival;
+                if (arrivalNotice.Epoch != seenSimArrive)
                 {
-                    seenSimArrive = simEpoch;
-                    var simToken = _simArriveToken;
+                    seenSimArrive = arrivalNotice.Epoch;
+                    var simToken = arrivalNotice.Value;
                     if (simToken != null)
                     {
                         WriteSse(stream, $"event: simarrive\ndata: {ServerText.SseEscape(simToken)}\n\n");
@@ -1167,6 +1181,7 @@ internal static class SseStreamer
                 // are shared across streams; it is a few field writes, so a second viewer never waits on it
                 // meaningfully.
                 PossessionHolder holderNow;
+                bool acceptPossession;
                 var claimedForTouch = PossessionHolder.None;
                 // The RAW geometric controls, before the arbiter rewrites them in Observe below: the
                 // touch tracker uses "a team's man is on the ball" as a challenge's confirming second
@@ -1175,53 +1190,41 @@ internal static class SseStreamer
                 var rawOppControl = oppControl;
                 lock (PossessionGate)
                 {
-                    (cueControl, oppControl) = possession.Observe(cueControl, oppControl, now, TurnoverDwellMs);
-
-                    // The engine's own account of a turnover OVERRIDES the geometric dwell, and is applied
-                    // after it so it wins outright. The dwell weighs an uncertain read; an event naming the
-                    // team that won the ball is not a read to be weighed. Applying it here rather than
-                    // inside Observe keeps the arbiter a pure function of the geometry it was written for,
-                    // with authority arriving as a separate, explicit act.
-                    var claimed = _turnoverClaim.Observe(
-                        turnover.Ok, turnover.LastEventIndex, turnover.InReplay, turnover.Occurred, turnover.ForRef);
-                    if (claimed != PossessionHolder.None)
+                    // The dispatcher can time out without observing a break.
+                    // Two viewers can also finish processing in reverse read order.
+                    acceptPossession = audioReadAt > _lastPossessionRead;
+                    if (acceptPossession)
                     {
-                        possession.Concede(claimed);
+                        _lastPossessionRead = audioReadAt;
+                        (cueControl, oppControl) = possession.Observe(cueControl, oppControl, now, TurnoverDwellMs);
+
+                        // The engine's turnover overrides the geometric dwell.
+                        var claimed = _turnoverClaim.Observe(
+                            turnover.Ok, turnover.LastEventIndex, turnover.InReplay, turnover.Occurred, turnover.ForRef);
+                        if (claimed != PossessionHolder.None)
+                        {
+                            possession.Concede(claimed);
 #if FM27_DEVELOPER_TOOLS
-                        Dev.PossessionTrace.NoteEngineTurnover(turnover.ForRef, turnover.Slice);
+                            Dev.PossessionTrace.NoteEngineTurnover(turnover.ForRef, turnover.Slice);
 #endif
-                        claimedForTouch = claimed;
+                            claimedForTouch = claimed;
+                        }
+
+                        // Only an observed break can release the event baseline.
+                        if (possession.Holder == PossessionHolder.None
+                            && cueControl == CueControl.None && oppControl == CueControl.None)
+                            _turnoverClaim.Reset();
+
+                        MatchBallLocation.NoteConfirmedHolder(possession.Holder, now);
                     }
-
-                    // A break that clears the claim clears the event baseline with it. Event indices restart
-                    // with a new match, so a high-water carried over from the last one would sit above every
-                    // index of the next and silently suppress all of its turnovers.
-                    if (possession.Holder == PossessionHolder.None
-                        && cueControl == CueControl.None && oppControl == CueControl.None)
-                        _turnoverClaim.Reset();
-
                     holderNow = possession.Holder;
                 }
-                MatchBallLocation.NoteConfirmedHolder(holderNow, now);
 
-                // The last-touch judgement (the standard tick driver; /posmode?touch=0 falls back
-                // to the legacy geometric arbiter for an A/B). Its touch evidence
-                // arrives from the per-frame TouchSampler; the engine's own events are authority in
-                // both systems, so the same turnover the arbiter just conceded to — and any live
-                // restart — feed it here, AFTER PossessionGate is released (the two locks are never
-                // held together). Both calls are idempotent, so every connected stream feeding the
-                // same event costs nothing.
-                if (claimedForTouch != PossessionHolder.None)
-                    TouchPossession.NoteEngineTurnover(
-                        claimedForTouch == PossessionHolder.Reference, now);
-                if (restart.Ok && restart.Occurred && !restart.InReplay)
-                    TouchPossession.NoteRestart(restart.ForRef, now);
-                // InControl is mutually exclusive between the teams by CueForTeam's complement
-                // invariant, so at most one of these fires per sample.
-                if (rawRefControl == CueControl.InControl)
-                    TouchPossession.NoteGeometricControl(forRef: true, now);
-                else if (rawOppControl == CueControl.InControl)
-                    TouchPossession.NoteGeometricControl(forRef: false, now);
+                // Release PossessionGate before taking the touch tracker's lock.
+                if (acceptPossession)
+                    TouchPossession.ObserveStream(audioReadAt, now, claimedForTouch,
+                        restart.Ok && restart.Occurred && !restart.InReplay ? restart.ForRef : null,
+                        rawRefControl, rawOppControl);
                 var (touchHolder, touchRestarter, touchFresh) = TouchPossession.Snapshot(now);
                 bool touchMode = TouchPossession.Enabled;
                 // Which claim drives the audible ticks: the toggle picks the system, and a stale touch
@@ -1462,7 +1465,7 @@ internal static class SseStreamer
                     }
                     lastInReplay = inReplay;
                 }
-                else
+                else if (audioReadAt != 0)
                 {
                     lastInReplay = null;
                 }
@@ -1591,7 +1594,7 @@ internal static class SseStreamer
                         goalQuiet = true;
                         goalQuietSlice = goal.Slice;
                         goalQuietLiveSinceMs = 0;
-                        TouchPossession.Reset("goal");
+                        TouchPossession.ResetAfterGoal(audioReadAt);
                     }
                     // A goal's event reaches playback inside its own highlight (highlights lead up to
                     // the moment), not during fast-forward, so this mute never swallows a real goal
