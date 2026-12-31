@@ -55,19 +55,23 @@
   mod.addEventListener('message', line);
   mod.addEventListener('then', line);
 
+  function pressed(e) { return (e.ctrlKey ? 'Control+' : '') + (e.altKey ? 'Option+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.metaKey ? 'Command+' : '') + e.code; }
+  // app.js gets the command in place of the key. To app.js any other key means that the player has moved on, so it would drop
+  // what the command before is still busy with, like the way back.
   var passing = false;   // a command given with Command, on its way to app.js
+  window.addEventListener('keydown', function (e) {
+    if (!/^Command\+(Digit[1-7]|KeyI|KeyP|KeyS|BracketLeft|BracketRight|Backslash|Enter)$/.test(pressed(e))) { return; }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    passing = true;
+    e.target.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, altKey: true, repeat: e.repeat, bubbles: true, cancelable: true }));
+    passing = false;
+  }, true);
   FM.core.keyHandlers.unshift(function (e) {
-    var keys = (e.ctrlKey ? 'Control+' : '') + (e.altKey ? 'Option+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.metaKey ? 'Command+' : '') + e.code;
+    var keys = pressed(e);
     // Option gives these and nothing else. In a text field it types ç, ß or @ and moves by word.
     if (!passing && /^Option\+/.test(keys) && (!/^Option\+(Key[CHM]|Backquote|Backslash|ArrowLeft|ArrowRight)$/.test(keys)
         || e.target.matches('textarea,input:not([readonly],[type=checkbox],[type=radio],[type=range])'))) { return true; }
-    if (/^Command\+(Digit[1-7]|KeyI|KeyP|KeyS|BracketLeft|BracketRight|Backslash|Enter)$/.test(keys)) {
-      e.preventDefault();
-      passing = true;
-      e.target.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, altKey: true, repeat: e.repeat, bubbles: true, cancelable: true }));
-      passing = false;
-      return true;
-    }
     // Shift+F10 does nothing on a Mac. macOS opens an item's menu with Control+Return, if that is switched on.
     var item = keys === 'Control+Enter' && FM.contextmenu.owner(e);
     if (!item) { return false; }
@@ -91,8 +95,12 @@
   function listOf(n) { var s = n && n.closest && n.closest('select'); return ours(s) ? s : null; }
   // Entries stay on the page for a moment after a pick, but without FM.core.dd the game has closed the list already.
   function filled(s) { return FM.spmove.is(s) || s.hasAttribute('data-loaded') && !!FM.core.dd; }
-  // What app.js keeps about a list while it waits for the entries.
-  function loading(s) { return [FM.dropdown.pending, FM.ti.pending].find(function (p) { return p && (p.el === s || p.id && p.id === s.id); }); }
+  // What app.js keeps about a list while it waits for the entries, or for its turn to ask for them.
+  function loading(s) { return [FM.dropdown.pending, FM.dropdown.waiting, FM.ti.pending].find(function (p) { return p && (p.el === s || p.id && p.id === s.id); }); }
+  // A pick that the game has not answered yet, in any list.
+  function underway() { return FM.dropdown.committing || FM.ti.committing || FM.search.committing || FM.date && FM.date.committing; }
+  // After an answer that got lost app.js takes nothing from the open list any more, except that it is closed.
+  function unsure() { return !!FM.core.dd && FM.dropdown.uncertainOwner === FM.core.dd; }
 
   var focused = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get;
   Object.defineProperty(document, 'activeElement', { get: function () { var n = focused.call(document); return listOf(n) || n; } });
@@ -126,7 +134,7 @@
   function begin(s) {
     var request = loading(s);
     open = s;
-    if (filled(s)) { ready(s); return; }
+    if (filled(s) && !underway() && !unsure()) { ready(s); return; }
     delete s.above;
     fold(s);
     was = s.selectedIndex; waiting = true;
@@ -136,13 +144,35 @@
     } else {
       Object.defineProperty(s, 'innerHTML', { configurable: true, set: function (html) { delete s.innerHTML; swap(s, Array.from(s.options), made(html)); } });
     }
-    if (request) { request.cancelled = false; } else { send(s, 'Enter'); }   // closed and opened again before the entries came
+    if (request) { request.cancelled = false; } else if (underway()) { later(s); } else { send(s, 'Enter'); }   // closed and opened again before the entries came
   }
+
+  // A pick that is still on its way comes first, and the page that follows it. app.js would ask too early, or not at all if
+  // the game refuses that pick.
+  function later(s) {
+    setTimeout(function () {
+      if (open !== s || !waiting) { return; }   // closed in the meantime
+      if (underway()) { later(s); return; }
+      FM.core.bodyRequest.then(function () { if (open === s && waiting && !loading(s)) { send(s, 'Enter'); } });
+    }, 30);
+  }
+
+  // After a pick, and when the game reports a new value by itself, app.js puts a new list in place of the old one and gives it
+  // the focus. That would close a list that is open and still waits for its entries, so the old one stays.
+  var restore = FM.dropdown.restore, sync = FM.dropdown.syncValue;
+  FM.dropdown.restore = function (s) { return s === open && waiting ? s.options[0] : restore.apply(this, arguments); };
+  FM.dropdown.syncValue = function (s, text, at) {
+    if (s !== open || !waiting) { sync.apply(this, arguments); return; }
+    if (at && at < Number(s.getAttribute('data-fm-value-at'))) { return; }   // older than what it shows
+    if (at) { s.setAttribute('data-fm-value-at', at); }
+    if (s.options[0].text !== text) { s.options[0].text = text; }
+  };
 
   // A list that is not filled has one entry, the one it shows.
   function fold(s) {
     var o = s.options[Math.max(0, s.selectedIndex)];
     s.removeAttribute('data-loaded');
+    s.removeAttribute('data-path');
     if (s.options.length < 2) { return; }
     if (FM.ti.is(s)) { o.text = FM.ti.names(s)[o.index]; }
     Array.from(s.options).forEach(function (n) { if (n !== o) { n.remove(); } });
@@ -196,7 +226,13 @@
   function back(s) {
     var to = s.above && s.above[s.above.length - 1];
     if (!to) { return; }
-    ask(s, '/dropdown/collapse?path=' + to.path + '&id=', function () {
+    ask(s, '/dropdown/collapse?path=' + to.path + '&id=', function (t) {
+      if (t !== 'Submenu closed.') {   // the game has closed the list in the meantime, so the page is read again
+        FM.core.say(t);
+        FM.dropdown.uncertainOwner = FM.core.dd;
+        FM.dropdown.cancel(true);
+        return;
+      }
       s.above.pop();
       s.setAttribute('data-path', to.path);
       swap(s, Array.from(s.options), to.entries, to.at);
@@ -205,14 +241,14 @@
 
   // One question at a time. app.js says "Loading" if the answer takes long.
   function ask(s, url, then, always) {
-    if (loading(s)) { return; }
+    if (loading(s) || unsure()) { return; }
     var request = FM.dropdown.begin(s), owner = FM.dropdown.own();
     FM.core.requestText(url + owner).then(function (t) {
       if (!FM.dropdown.adopt(request)) { return; }   // the list was closed in the meantime
       if (!always && t.charAt(0) !== '<') { FM.core.say(t); return; }
       then(t);
       was = s.selectedIndex = current(s);
-    }).catch(function (err) { if (FM.dropdown.adopt(request)) { FM.dropdown.failed(owner, 'The dropdown options', err); } });
+    }).catch(function (err) { if (FM.dropdown.adopt(request)) { FM.dropdown.failed(owner, 'The dropdown options', err, true); } });
   }
 
   // A pick with a key, a click or VoiceOver's press, before Safari acts on it. The list stays open for an entry that leads
@@ -247,8 +283,7 @@
   function pick(s) {
     var o = s.options[s.selectedIndex];
     if (o && leads(o)) { further(s, o); return; }   // Safari did not tell the page before it closed the list
-    if (s.hasAttribute('data-ti-cur')) { s.setAttribute('data-ti-cur', s.selectedIndex); }
-    send(s, 'Enter');
+    send(s, unsure() ? 'Escape' : 'Enter');
   }
 
   function leave(s, on) {
@@ -315,7 +350,7 @@
     }
     if (e.code === 'ArrowDown' || e.code === 'ArrowUp') { e.preventDefault(); return plain; }
     if (!plain) { return false; }
-    if (e.code === 'Enter') { e.preventDefault(); }
+    if (e.code === 'Enter' || e.code === 'Space' && e.repeat) { e.preventDefault(); }   // held down after a pick, Space would open it again
     if (/^(Enter|Space|Home|End)$/.test(e.code)) { return true; }
     if (e.key.length === 1) { e.preventDefault(); }
     return false;

@@ -36,6 +36,11 @@ public sealed class LateCellsTests
     public void Gives_the_place_on_the_page_and_not_the_place_in_the_whole_table()
         => Assert.Equal(new[] { 1 }, LateCells.Find(new[] { Read(50), Read(51, 1) }, new[] { Live(50, 0, 1), Live(51, 0, 1) }));
 
+    // The game can take a row away while the table is being read. Its place on the page stays empty then.
+    [Fact]
+    public void Passes_over_a_row_that_was_gone_before_it_was_read()
+        => Assert.Equal(new[] { 1 }, LateCells.Find(new LateCells.ReadRow?[] { null, Read(1, 1) }, new[] { Live(0, 0, 1), Live(1, 0, 1) }));
+
     [Fact]
     public void Works_for_rows_without_a_record()
         => Assert.Equal(new[] { 0 }, LateCells.Find(new[] { new LateCells.ReadRow(0, null, new[] { 1 }) }, new[] { new LateCells.LiveRow(0, () => null, _ => true) }));

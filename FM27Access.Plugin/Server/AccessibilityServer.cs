@@ -335,7 +335,7 @@ internal static class AccessibilityServer
         // say it, and needs neither the game nor its main thread, so it answers while the game still loads.
         if (path == "/said" && method == "GET")
         {
-            var t = new Thread(() => { try { SpokenLines.Current.Stream(stream, () => _running); } finally { client.Close(); ForgetClient(client); } }) { IsBackground = true, Name = "FM27AccessSaid" };
+            var t = new Thread(() => { try { SpokenLines.Current.Stream(stream, () => IsCurrentClient(client)); } finally { client.Close(); ForgetClient(client); } }) { IsBackground = true, Name = "FM27AccessSaid" };
             t.Start();
             return true;
         }
@@ -1190,6 +1190,7 @@ internal static class AccessibilityServer
                 var late = table.Context.LateRows(table.Rows);
                 if (late.Count > 0)
                 {
+                    using var restore = new RestoreSpeechProfile();
                     ActivateProfileFor(panel);
                     foreach (int i in late)
                         table.Rows[i] = table.Context.ReadRow(table.Rows[i].DataIndex) ?? table.Rows[i];

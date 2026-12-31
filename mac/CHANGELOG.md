@@ -3,6 +3,33 @@
 What we change for the Mac. The [changelog of the mod](../CHANGELOG.md) has
 everything else.
 
+## 0.12.0 - 2027-01-01
+
+Leo Guima's FM27 Access 0.11.0 and 0.12.0, now on the Mac. The
+[changelog of the mod](../CHANGELOG.md) lists everything that is new. The most
+important changes:
+
+- You keep your place more often: when the inbox changes its order, when a
+  fixture disappears from the calendar, when you change a card on the Portal and
+  when you go back in FMPedia.
+- If you hold down the keys for Continue, saving, back or forward, the command is
+  given only once.
+- The mod checks in the game whether a substitution or a change in tactics worked
+  before it says so. The calendar does the same with wins, draws and defeats.
+- Match reports include where the shots came from, the momentum and the penalty
+  takers.
+- In a team talk, selecting all picks only the players who are available.
+- More buttons and lists say what they belong to, for example the player in an
+  agent's offer, the country in the league settings and the department in the
+  staff overview.
+- Mentoring says who influences whom, and how strongly.
+
+Only on the Mac:
+
+- A list that you open right after a pick always shows all its entries.
+- If you hold down Space a little too long on an entry, the list no longer opens
+  again after the pick.
+
 ## 0.10.0 - 2026-12-31
 
 Leo Guima's FM27 Access 0.10.0, now on the Mac. The

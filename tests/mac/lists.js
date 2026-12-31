@@ -122,6 +122,25 @@ tests(['key'], true, {
     same(sent('/dropdown/collapse'), ['/dropdown/collapse?path=172&id=place', '/dropdown/collapse?path=&id=place'], 'told the game');
     await real('key', 'Enter'); await next(list('place'), 'A, submenu'); await pick(list('place'), 'M,'); await next(list('place'), 'Makkah'); await pick(list('place'), 'Medina'); await wait(); same(sent('/dropdown/select'), ['/dropdown/select?path=172.6&index=1&id=place'], 'sent');
   },
+  'a key held down after a pick does not open the list again': async function () {
+    for (var [id, key] of [['db', 'Space'], ['db', 'Enter'], ['ti', 'Space'], ['tir', 'Space'], ['move', 'Space']]) {
+      await start({ db: 0, ti: 0, tir: 1 }); await open(list(id)); await until(function () { return names(el(id)).length > 1; }, id + ': entries'); await wait(30); await real('key', 'ArrowDown'); await real('key', key); for (var n = 0; n < 8; n++) { await real('key', 'Held+' + key); await wait(20); } await wait();
+      same([isOpen(el(id)), at(), sent('/dropdown/select').length + sent('/teaminstructions/set').length + sent('/teaminstructions/remoteset').length + sent('/activate').length], [false, id, 1], id + ' with ' + key + ': open, focus, times sent');
+    }
+  },
+  'Continue while a list is open, and the game refuses': async function () {
+    async function refused(id) {
+      await start({ halt: 'Not with ' + id }); await open(list(id)); await until(function () { return names(el(id)).length > 2; }, id + ': entries'); await wait(30); LOG = []; TOLD = []; await real('key', 'Command+Enter'); await wait();
+      same([TOLD, sent('/continue/press').length, sent('/dropdown/select').length + sent('/teaminstructions/set').length], [[['Not with ' + id, 'all']], 1, 0], id + ': said, times pressed, picks sent');
+    }
+    await refused('db'); same([isOpen(el('db')), names(el('db')), at(), sent('/dropdown/close').length, sent('/body').length], [false, ['Small database'], 'db', 1, 1], 'a list that is open in the game too: open, entries, focus, closed in the game, page read');
+    await refused('ti'); same([isOpen(el('ti')), at()], [true, 'entry Short, keep it close'], 'one that is only open here: open, focus'); await pick(list('ti'), 'Mixed'); await wait(); same([sent('/teaminstructions/set').length, GAME.ti], [1, 1], 'then a pick: times sent, game');
+  },
+  'Left closes the list when the game no longer has the level above': async function () {
+    await open(list('place')); await until(function () { return names(el('place')).length === 220; }, 'entries'); await wait(30); await real('key', 'ArrowRight'); await next(list('place'), 'A, submenu');
+    GAME.gone = 'No dropdown is open. Refresh the screen.'; TOLD = []; LOG = []; await real('key', 'ArrowLeft'); await wait(); same([TOLD, isOpen(el('place')), names(el('place')), at(), sent('/dropdown/close').length, sent('/body').length], [[[GAME.gone, 'none']], false, ['Riyadh'], 'place', 1, 1], 'said, open, entries, focus, closed in the game, page read');
+    await open(list('place'), true); await wait(); same([isOpen(el('place')), names(el('place')).length], [true, 220], 'the next time: open, entries');
+  },
   'a key held down picks nothing and goes in no further': async function () {
     await open(list('place')); await until(function () { return names(el('place')).length === 220; }, 'entries'); await wait(30); await real('key', 'Enter'); for (var n = 0; n < 12; n++) { await real('key', 'Held+Enter'); await real('key', 'Held+Space'); } await wait();
     same([isOpen(el('place')), names(el('place')).length, sent('/dropdown/expand').length], [true, 10, 1], 'open, entries, times asked'); await pick(list('place'), 'M,'); await next(list('place'), 'Makkah'); for (n = 0; n < 5; n++) { await real('key', 'Held+Enter'); } await wait(); same([isOpen(el('place')), sent('/dropdown/select').length], [true, 0], 'on the last level: open, sent');
@@ -186,8 +205,68 @@ tests(['key', 'voiceover'], true, {
     }
   },
   'opened again while a pick is still being sent': async function () {
-    SLOW = 600; await choose(list('db'), 'Large'); await until(function () { return sent('/dropdown/select').length; }, 'pick sent'); await open(list('db'), true); await wait();
-    same([isOpen(el('db')), names(el('db')), at()], [true, SIZES, 'entry Large database'], 'open, entries, focus'); await pick(list('db'), 'Medium'); await wait(); same(el('count').textContent, '30000 players', 'page');
+    for (var [id, first, now, then, route] of [['db', 'Large', 'Large database', 'Medium', '/dropdown/select'], ['ti', 'Long', 'Long, hit it early', 'Mixed', '/teaminstructions/set'], ['tir', 'Long', 'Long, hit it early', 'Short', '/teaminstructions/remoteset']]) {
+      SLOW = 300; await choose(list(id), first); await until(function () { return sent(route).length; }, id + ': pick sent'); await open(list(id), true); await wait();
+      same([isOpen(el(id)), names(el(id)).length, at()], [true, id === 'db' ? 4 : 3, 'entry ' + now], id + ': open, entries, focus'); SLOW = 15; await pick(list(id), then); await wait(); same(sent(route).length, 2, id + ': times sent');
+    }
+    same([el('count').textContent, GAME.ti, GAME.tir], ['30000 players', 1, 0], 'page, game');
+  },
+  'opened again while the game still refuses a pick, it shows what the game has': async function () {
+    for (var [id, entry, now, route] of [['db', 'Large', 'Small database', '/dropdown/select'], ['ti', 'Long', 'Short, keep it close', '/teaminstructions/set']]) {
+      GAME.no = 'That option could not be applied.'; SLOW = 300; TOLD = []; await choose(list(id), entry); await until(function () { return sent(route).length; }, id + ': pick sent'); await open(list(id), true); await wait();
+      same([isOpen(el(id)), names(el(id)).length > 2, at(), TOLD], [true, true, 'entry ' + now, [[GAME.no, 'none']]], id + ': open, all entries, focus, said'); GAME.no = ''; SLOW = 15; await leave(list(id));
+    }
+  },
+  'opened again after a pick, it stays open when the game reports the new value by itself': async function () {
+    for (var [id, first, before, reported, all] of [['db', 'Large', 'Large database', '3 of 4', 4], ['swap', 'Ramos', 'Ramos', '2 of 5', 3]]) {
+      SLOW = 400; await choose(list(id), first); await until(function () { return sent('/dropdown/select').length; }, id + ': pick sent'); await open(list(id), true); await wait(60); var s = el(id);
+      for (var [value, at_] of [[before, 0], [reported, 20], ['older', 10]]) { send('/events', 'values', JSON.stringify({ [id]: value, __fm_value_at: at_ })); if (at_ === 10) { value = reported; } await wait(20); same([isOpen(el(id)), el(id) === s, names(el(id)), at()], [true, true, [value], 'entry ' + value], id + ' when the game reports ' + value + ': open, same list, entries, focus'); }
+      SLOW = 15; await wait(); await wait(200); await wait(); same([isOpen(el(id)), names(el(id)).length, at().slice(0, 5)], [true, all, 'entry'], id + ' afterwards: open, entries, focus'); await leave(list(id)); LOG = [];
+    }
+  },
+  'opened again after a pick that changes the page around the list and its name': async function () {
+    for (var above of ['<p>A new line</p><p><button id="n1">A new button</button></p>', '<div><table><tr><td>A</td><td>new table</td></tr></table></div>', '<h2 id="h2new">New</h2>' + closed('new', 'A new list', 'One')]) {
+      await start({ db: 0, above: '', name: '' }); SLOW = 300; await choose(list('db'), 'Large'); await until(function () { return sent('/dropdown/select').length; }, 'pick sent'); GAME.above = above; GAME.name = 'Another name'; await open(list('db'), true); await wait(); await wait(150); await wait();
+      same([isOpen(el('db')), names(el('db')), at(), el('db').getAttribute('aria-label')], [true, SIZES, 'entry Large database', 'Another name'], above.slice(0, 12) + ': open, entries, focus, name'); SLOW = 15; await leave(list('db'));
+    }
+  },
+  'another list opened while a pick is still being sent': async function () {
+    for (var no of ['', 'That option could not be applied.']) { for (var [id, entry, other, count] of [['db', 'Large', 'menu', 2], ['db', 'Medium', 'tir', 3], ['ti', 'Long', 'db', 4], ['tir', 'Short', 'ti', 3]]) {
+      await start({ db: 0, ti: 0, tir: 1, no: no }); SLOW = 300; await choose(list(id), entry); await until(function () { return asked().length > 0 && (sent('/dropdown/select').length || sent('/teaminstructions/set').length || sent('/teaminstructions/remoteset').length); }, 'pick sent'); await open(list(other)); await wait();
+      same([isOpen(el(other)), names(el(other)).length, at().slice(0, 5), isOpen(el(id)), names(el(id)).length], [true, count, 'entry', false, 1], id + ' then ' + other + (no && ', refused') + ': open, entries, focus, first list open, its entries'); SLOW = 15; await leave(list(other));
+    } }
+  },
+  'closed again while it waits for the last pick': async function () {
+    for (var id of ['db', 'ti']) {
+      SLOW = 300; LOG = []; await choose(list(id), 'L'); await until(function () { return sent('/dropdown/select').length || sent('/teaminstructions/set').length; }, id + ': pick sent'); await open(list(id), true); await wait(40); await (WAY === 'key' ? real('key', 'Escape') : real('press', el(id).getAttribute('aria-label'))); SLOW = 15; await wait(); await wait(400);
+      same([isOpen(el(id)), names(el(id)), at(), sent('/dropdown/open').length, sent('/dialog closed').length], [false, [id === 'db' ? 'Large database' : 'Long'], id, id === 'db' ? 1 : 0, 0], id + ': open, entries, focus, times loaded, dialog closed');
+    }
+  },
+  'Return while it waits for the last pick picks nothing, also after a further level': async function () {
+    for (var id of ['db', 'sub']) {
+      LOG = []; if (id === 'sub') { await choose(list('sub'), 'Role'); await next(list('sub'), 'Defender'); SLOW = 300; await pick(list('sub'), 'Defender'); } else { SLOW = 300; await choose(list('db'), 'Large'); }
+      await until(function () { return sent('/dropdown/select').length; }, id + ': pick sent'); await open(list(id), true); await wait(40); await (WAY === 'key' ? real('key', 'Enter') : real('entry', names(el(id))[0])); SLOW = 15; await wait(); await wait(150); await wait();
+      same([isOpen(el(id)), names(el(id)).length, at(), sent('/dropdown/open').length, sent('/dropdown/select').length], [false, 1, id, 1, 1], id + ': open, entries, focus, times loaded, times sent');
+    }
+  },
+  'after a pick whose answer got lost the list is read again, and the next pick counts': async function () {
+    GAME.lost = '/dropdown/select'; TOLD = []; await choose(list('db'), 'Large'); await wait(); same(TOLD, [['The dropdown selection could not be confirmed.', 'none']], 'said'); GAME.lost = ''; LOG = [];
+    await open(list('db'), true); await wait(); same([isOpen(el('db')), names(el('db')).length, sent('/dropdown/open').length], [true, 4, 1], 'open, entries, times loaded'); await pick(list('db'), 'Medium'); await wait(); same([sent('/dropdown/select'), el('count').textContent], [['/dropdown/select?path=&index=1&id=db'], '30000 players'], 'sent, page');
+  },
+  'opened again while the game still closes it': async function () {
+    for (var stays of [true, false]) {
+      SLOW = 15; LOG = []; await open(list('db'), !stays); await until(function () { return names(el('db')).length === 4; }, 'entries'); await wait(30); SLOW = 400; await (WAY === 'key' ? real('key', 'Escape') : real('press', 'Database size')); await until(function () { return sent('/dropdown/close').length; }, 'closed'); await wait(30);
+      await open(list('db'), true); await wait(30); if (!stays) { await (WAY === 'key' ? real('key', 'Escape') : real('press', 'Database size')); } await wait(); await wait(150); await wait();
+      same([isOpen(el('db')), names(el('db')).length, at().slice(0, 5), sent('/dropdown/open').length], stays ? [true, 4, 'entry', 2] : [false, 1, 'db', 1], (stays ? 'and it stays open' : 'and closed at once') + ': open, entries, focus, times loaded'); if (stays) { await leave(list('db')); }
+    }
+  },
+  'after an answer that got lost no pick counts, and the page is read again': async function () {
+    for (var [id, entry, route] of [['sub', 'Role', '/dropdown/expand'], ['long', 'Load more', '/dropdown/more']]) { for (var way of ['pick', 'close']) {
+      await start({ sub: 1, far: true, lost: '' }); await open(list(id)); await until(function () { return names(el(id)).length > 1; }, 'entries'); await wait(30); GAME.lost = route; TOLD = []; await pick(list(id), entry); await wait(); GAME.lost = '';
+      same([isOpen(el(id)), TOLD], [true, [['The dropdown options could not be confirmed.', 'none']]], id + ': open, said'); await pick(list(id), entry); await wait(); same([sent(route).length, isOpen(el(id))], [1, true], id + ' pressed again: times asked, open'); LOG = [];
+      await (way === 'pick' ? pick(list(id), id === 'sub' ? 'Rest' : 'Brazil') : leave(list(id))); await wait(); same([sent('/dropdown/select').length, sent('/dropdown/close').length, sent('/body').length, isOpen(el(id)), names(el(id)).length, at()], [0, 1, 1, false, 1, id], id + ', then a ' + way + ': sent, closed in the game, page read, open, entries, focus');
+      await open(list(id), true); await wait(); same([isOpen(el(id)), names(el(id)).length > 1], [true, true], id + ' the next time: open, entries'); await leave(list(id));
+    } }
   },
   'an open list can be closed from its own button': async function () {
     for (var refused of [false, true]) {

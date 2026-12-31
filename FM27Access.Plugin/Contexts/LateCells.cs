@@ -7,22 +7,22 @@ namespace FM27Access.Plugin.Contexts;
 internal static class LateCells
 {
     // A row as it was read, with the columns that were blank then.
-    internal readonly record struct ReadRow(int DataIndex, string? Identity, IReadOnlyList<int> BlankColumns);
+    internal sealed record ReadRow(int DataIndex, string? Identity, IReadOnlyList<int> BlankColumns);
 
     // The same row in the game now. Both answers cost native reads, so they are only asked for when needed.
     internal readonly record struct LiveRow(int DataIndex, Func<string?> Identity, Func<int, bool> HasText);
 
-    // Places in rows where a blank cell has a text by now.
-    internal static List<int> Find(IReadOnlyList<ReadRow> rows, IEnumerable<LiveRow> live)
+    // Places in rows where a blank cell has a text by now. A row the game took away before it could be read is null.
+    internal static List<int> Find(IReadOnlyList<ReadRow?> rows, IEnumerable<LiveRow> live)
     {
         var late = new List<int>();
         var waiting = new Dictionary<int, int>();
         for (int i = 0; i < rows.Count; i++)
-            if (rows[i].BlankColumns.Count > 0) waiting.TryAdd(rows[i].DataIndex, i);
+            if (rows[i] is { BlankColumns.Count: > 0 } row) waiting.TryAdd(row.DataIndex, i);
         if (waiting.Count == 0) return late;
-        foreach (var row in live)
-            if (waiting.TryGetValue(row.DataIndex, out int i)
-                && rows[i].BlankColumns.Any(row.HasText) && row.Identity() == rows[i].Identity)
+        foreach (var now in live)
+            if (waiting.TryGetValue(now.DataIndex, out int i)
+                && rows[i]!.BlankColumns.Any(now.HasText) && now.Identity() == rows[i]!.Identity)
                 late.Add(i);
         return late;
     }

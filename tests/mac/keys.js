@@ -22,6 +22,21 @@ tests(['key'], true, {
     for (var on of ['p1', 'db', 'name']) { for (var k in keys) { el(on).focus(); LOG = []; await real('key', k); await until(function () { return asked().length; }, k + ' on ' + on); await wait(60); same([asked(), left], [[keys[k].replace('p1', on)], []], k + ' on ' + on + ': asked of the game, left to Safari'); } }
     same([el('name').value, isOpen(el('db'))], ['one two three', false], 'text field, list open');
   },
+  'forward right after back waits for the page that is still on its way, and the other way round': async function () {
+    var keys = { back: 'Command+BracketLeft', forward: 'Command+BracketRight' };
+    for (var [first, then] of [['back', 'forward'], ['forward', 'back']]) {
+      await start({ place: 3, slow: 0 }); el('p1').focus(); TOLD = []; GAME.slow = 500; await real('key', keys[first]); await until(function () { return FM.core.refreshing; }, 'the next page'); await wait(60);
+      await real('key', keys[then]); await until(function () { return sent('/history').length > 1; }, then + ' right after ' + first); GAME.slow = 0; await wait(); same([sent('/history'), TOLD], [['/history?dir=' + first, '/history?dir=' + then], []], 'asked of the game, said');
+    }
+  },
+  'a command that is held down is given once': async function () {
+    var keys = { 'Command+Enter': '/continue/press', 'Command+KeyS': '/save', 'Command+BracketLeft': '/history', 'Command+BracketRight': '/history', 'Option+KeyC': '/nav', 'Option+KeyH': '/holiday', 'Control+Digit1': '/bookmark' };
+    for (var on of ['p1', 'db']) { for (var k in keys) { SLOW = 15; await start(); el(on).focus(); LOG = []; SLOW = 40; await real('key', k); for (var n = 0; n < 6; n++) { await real('key', 'Held+' + k); await wait(20); } await wait(); same(sent(keys[k]).length, 1, k + ' on ' + on); } }
+  },
+  'a command that is held down does not undo what its first press started': async function () {
+    await start({ place: 3 }); el('p1').focus(); GAME.slow = 400; await real('key', 'Command+Enter'); GAME.place = 4; send('/events', 'screen', 'screen4'); send('/events', 'simarrive', 'screen4\tother');
+    for (var n = 0; n < 5; n++) { await real('key', 'Held+Command+Enter'); } await wait(); same([at(), sent('/continue/press').length], ['other', 1], 'focus on the new page, times pressed');
+  },
   'Command keys that mean something on every Mac are left alone': async function () {
     for (var on of ['p1', 'db', 'name']) { el(on).focus();
       for (var k of ['KeyC', 'KeyV', 'KeyX', 'KeyA', 'KeyZ', 'KeyF', 'KeyH', 'KeyM', 'KeyQ', 'KeyR', 'KeyW', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'ArrowLeft', 'ArrowRight']) { same([press(el(on), k, { metaKey: true }), asked()], [true, []], 'Command+' + k + ' on ' + on); }

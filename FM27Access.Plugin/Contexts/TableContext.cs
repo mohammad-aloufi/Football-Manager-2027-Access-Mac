@@ -1010,7 +1010,7 @@ internal sealed class TableContext : IContainerContext
     /// </summary>
     public List<int> LateRows(IReadOnlyList<TableRow> rows)
     {
-        var read = rows.Select(row => new LateCells.ReadRow(row.DataIndex, row.NativeIdentity,
+        var read = rows.Select(row => row == null ? null : new LateCells.ReadRow(row.DataIndex, row.NativeIdentity,
             Enumerable.Range(0, row.Cells.Count).Where(c => row.Cells[c].Blank).ToList())).ToList();
         try { return LateCells.Find(read, LiveRows()); }
         catch (System.Exception e)

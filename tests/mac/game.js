@@ -24,7 +24,7 @@ function bodyHtml() {
   var off = '<p><select id="off"' + (GAME.open ? ' data-dd="1"' : ' disabled') + ' aria-label="Currency"><option selected>' + (GAME.money || 'Euro') + '</option></select></p>';
   if (GAME.only) { return off; }
   if (GAME.actions !== null) { return actionsHtml(); }
-  return '<h1 tabindex="-1">Advanced Setup</h1><p><button id="shut" data-dialog-close="1" onclick="LOG.push(\'/dialog closed\')">Close</button></p>' + closed('db', 'Database size', SIZES[GAME.db]) + '<p id="count">' + PLAYERS[GAME.db] + ' players</p>'
+  return '<h1 tabindex="-1">Advanced Setup</h1><p><button id="shut" data-dialog-close="1" onclick="LOG.push(\'/dialog closed\')">Close</button></p>' + (GAME.above || '') + closed('db', GAME.name || 'Database size', SIZES[GAME.db]) + '<p id="count">' + PLAYERS[GAME.db] + ' players</p>'
     + closed('menu', 'More', 'More') + closed('sub', 'Selection', ['Rest', 'Role'][GAME.sub]) + closed('place', 'Place of birth', 'Riyadh') + closed('long', 'Nation', 'Albania') + closed('some', 'Actions', 'Actions') + closed('none', 'Staff actions', 'Staff actions') + closed('one', 'Report', 'Report') + off
     + closed('pay', 'Wage', wage()).replace('</p>', ' <button type="button" id="pay_dn" onclick="step(\'pay\',-1)">decrease</button> <button type="button" id="pay_up" onclick="step(\'pay\',1)">increase</button></p>')
     + tactic('ti', 'Passing', GAME.ti, ' data-ti-cur="' + GAME.ti + '"') + tactic('tir', 'Tempo', GAME.tir, ' data-ti-remote="1"')
@@ -58,14 +58,17 @@ var ANSWERS = {
     if (q.get('id') === 'card') { return q.get('path') ? entries(['Under 19', 'Under 18'], -1) : entries(['Bench', 'Reserves', 'Youth, submenu'], 0, ['', '', ' data-sub="1"']); }
     return entries(['Defender', 'Midfielder'], GAME.mark, GAME.shut);
   },
-  '/dropdown/collapse': function () { return 'Submenu closed.'; },
-  '/dropdown/select': function (q) { if (q.get('id') === 'db') { GAME.db = Number(q.get('index')); return SIZES[GAME.db] + ' selected'; } if (q.get('id') === 'cell') { GAME.cell = Number(q.get('index')); } if (q.get('id') === 'swap') { GAME.man = ['', 'Costa', 'Ramos'][q.get('index')]; return GAME.man + ' selected'; } if (q.get('id') === 'sub') { GAME.sub = q.get('path') ? 1 : 0; } return 'Entry selected'; },
+  '/dropdown/collapse': function () { return GAME.gone || 'Submenu closed.'; },
+  '/dropdown/close': function () { return 'Dropdown closed.'; },
+  '/dropdown/select': function (q) { if (GAME.no) { return GAME.no; } if (q.get('id') === 'db') { GAME.db = Number(q.get('index')); return SIZES[GAME.db] + ' selected'; } if (q.get('id') === 'cell') { GAME.cell = Number(q.get('index')); } if (q.get('id') === 'swap') { GAME.man = ['', 'Costa', 'Ramos'][q.get('index')]; return GAME.man + ' selected'; } if (q.get('id') === 'sub') { GAME.sub = q.get('path') ? 1 : 0; } return 'Entry selected'; },
   '/player/panel': function () { return '<p><select data-dd="1" data-player-sub="1" data-card="card" data-index="2" aria-label="Squad"><option selected>Squad</option></select></p>'; },
   '/teaminstructions/remotestate': function () { return 'idx:' + GAME.tir; },
-  '/teaminstructions/set': function (q) { GAME.ti = Number(q.get('opt')); return 'ok'; },
-  '/teaminstructions/remoteset': function (q) { GAME.tir = Number(q.get('opt')); return 'ok'; },
+  '/teaminstructions/set': function (q) { if (GAME.no) { return GAME.no; } GAME.ti = Number(q.get('opt')); return 'ok'; },
+  '/teaminstructions/remoteset': function (q) { if (GAME.no) { return GAME.no; } GAME.tir = Number(q.get('opt')); return 'ok'; },
   '/step': function (q) { GAME.pay += 100 * Number(q.get('dir')); return wage(); },
   '/describe': function (q) { return { p1: 'Striker, 27 years old', mark: "Separate from the companion's Ctrl shortcuts." }[q.get('id')]; },
+  '/history': function (q) { if (GAME.place) { GAME.place += q.get('dir') === 'back' ? -1 : 1; send('/events', 'screen', 'screen' + GAME.place); } return ''; },
+  '/continue/press': function () { return GAME.halt || ''; },
   '/save': function () { return 'Saving'; }, '/continue': function () { return 'Continue, Monday 09:00'; },
   '/contextmenu': function () { if (GAME.menus) { GAME.actions = ''; return 'Opened menu'; } },
   '/activate': function (q) { var level = { squad: '1', up: '' }[q.get('id')]; if (GAME.actions !== null) { GAME.actions = level === undefined ? null : level; return ''; } return REFUSE ? 'That move is not possible' : 'Moved A1 to Far post'; }
@@ -74,7 +77,7 @@ var BUSY = 0;   // answers still to come
 window.fetch = function (u) {
   var url = new URL(u, 'http://x'); LOG.push(url.pathname + url.search); BUSY++;
   var answer = ANSWERS[url.pathname], text = answer ? answer(url.searchParams) : '';
-  return new Promise(function (done) { setTimeout(function () { BUSY--; done(new Response(text, { headers: { 'X-FM-Token': 'screen1' + (GAME.actions === null ? '' : '%1Fmenu:' + GAME.actions + ':'), 'X-FM-Title': 'Advanced%20Setup', 'X-FM-History-Index': '3' } })); }, SLOW); });
+  return new Promise(function (done, lost) { setTimeout(function () { BUSY--; if (GAME.lost === url.pathname) { lost(new TypeError('Load failed')); return; } done(new Response(text, { headers: { 'X-FM-Token': 'screen' + (GAME.place || 1) + (GAME.actions === null ? '' : '%1Fmenu:' + GAME.actions + ':'), 'X-FM-Title': 'Advanced%20Setup', 'X-FM-History-Index': String(GAME.place || 3) } })); }, url.pathname === '/body' && GAME.slow || SLOW); });
 };
 // What the game sends by itself. send('/said', 'message', 'Messages') is the mod saying the title of a screen.
 var STREAMS = {};
